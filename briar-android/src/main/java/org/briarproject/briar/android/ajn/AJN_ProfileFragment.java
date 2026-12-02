@@ -9,7 +9,7 @@ import android.widget.TextView;
 
 import org.briarproject.briar.R;
 import org.briarproject.briar.api.identity.AJN_Author;
-import org.briarproject.briar.api.identity.AJN_Role;
+import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.briar.android.activity.ActivityComponent;
 import org.briarproject.briar.android.fragment.BaseFragment;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;

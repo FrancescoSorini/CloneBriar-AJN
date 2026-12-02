@@ -1,5 +1,6 @@
 package org.briarproject.briar.api.identity;
 
+import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.bramble.api.identity.Author;
 import org.briarproject.bramble.api.identity.AuthorId;
 import org.briarproject.nullsafety.NotNullByDefault;
