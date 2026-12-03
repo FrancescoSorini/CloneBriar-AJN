@@ -2,27 +2,30 @@ package org.briarproject.bramble.plugin.bluetooth.ajndiscovery;
 
 import org.briarproject.bramble.api.crypto.CryptoComponent;
 import org.briarproject.bramble.api.crypto.KeyPair;
+import org.briarproject.bramble.api.crypto.PublicKey;
 import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;
 import org.briarproject.nullsafety.ParametersNotNullByDefault;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.security.GeneralSecurityException;
 import java.util.UUID;
 import java.util.logging.Logger;
 
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.logging.Level.WARNING;
 import static java.util.logging.Logger.getLogger;
+import static org.briarproject.bramble.api.crypto.CryptoConstants.KEY_TYPE_SIGNATURE;
 import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleProof;
+import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleVerificationStatus;
 
 /**
  * Gestisce l'esecuzione del protocollo applicativo di pre-handshake e richiesta contatto su Socket I/O.
@@ -49,22 +52,69 @@ public class AJN_DiscoveryProtocolHandler {
 	}
 
 	public interface ProtocolListener {
-		void onRoleVerified(AJN_Role remoteRole, byte[] remotePublicKey);
+		void onRoleVerified(AJN_Role remoteRole, byte[] remoteAuthorPublicKey, byte[] remoteAgreementPublicKey, RoleVerificationStatus status);
 		void onContactRequestReceived(String alias, String introMessage);
 		void onContactResponseReceived(boolean accepted);
 		void onError(String message);
 	}
 
 	private final AJN_RoleProofManager roleProofManager;
+	private final CryptoComponent crypto;
+	private final KeyPair localAgreementKeyPair;
 
 	private State currentState = State.INIT;
 	private final byte[] localNonce = new byte[16];
 	private byte[] remoteNonce = new byte[16];
 	private final String sessionId;
+	@Nullable
+	private AgreementSession agreementSession;
+	private boolean initiator;
+
+	/**
+	 * Dati d'accordo legati alla prova firmata, non una verifica d'identità
+	 * o del consenso dell'utente.
+	 */
+	public static final class AgreementSession {
+		private final KeyPair localKeyPair;
+		private final PublicKey remotePublicKey;
+		private final byte[] localNonce, remoteNonce;
+		private final boolean initiator;
+
+		private AgreementSession(KeyPair localKeyPair, PublicKey remotePublicKey,
+				byte[] localNonce, byte[] remoteNonce, boolean initiator) {
+			this.localKeyPair = localKeyPair;
+			this.remotePublicKey = remotePublicKey;
+			this.localNonce = localNonce.clone();
+			this.remoteNonce = remoteNonce.clone();
+			this.initiator = initiator;
+		}
+
+		KeyPair getLocalKeyPair() {
+			return localKeyPair;
+		}
+
+		PublicKey getRemotePublicKey() {
+			return remotePublicKey;
+		}
+
+		byte[] getLocalNonce() {
+			return localNonce.clone();
+		}
+
+		byte[] getRemoteNonce() {
+			return remoteNonce.clone();
+		}
+
+		boolean isInitiator() {
+			return initiator;
+		}
+	}
 
 	@Inject
 	public AJN_DiscoveryProtocolHandler(CryptoComponent crypto, AJN_RoleProofManager roleProofManager) {
+		this.crypto = crypto;
 		this.roleProofManager = roleProofManager;
+		this.localAgreementKeyPair = crypto.generateAgreementKeyPair();
 		// Genera un nonce casuale di sessione a 16 byte per la prevenzione di Replay Attacks
 		crypto.getSecureRandom().nextBytes(localNonce);
 		this.sessionId = UUID.randomUUID().toString();
@@ -72,6 +122,23 @@ public class AJN_DiscoveryProtocolHandler {
 
 	public State getCurrentState() {
 		return currentState;
+	}
+
+	public byte[] getLocalNonce() {
+		return localNonce.clone();
+	}
+
+	public byte[] getRemoteNonce() {
+		return remoteNonce.clone();
+	}
+
+	/**
+	 * Disponibile solo dopo una prova firmata valida; non implica consenso.
+	 */
+	public AgreementSession getAgreementSession() {
+		if (agreementSession == null)
+			throw new IllegalStateException("Prova remota non verificata");
+		return agreementSession;
 	}
 
 	// =========================================================================
@@ -87,7 +154,10 @@ public class AJN_DiscoveryProtocolHandler {
 	 * @return true se l'handshake è stato completato con successo.
 	 */
 	public boolean performHandshake(InputStream in, OutputStream out, boolean isInitiator) throws IOException {
-		BufferedReader reader = new BufferedReader(new InputStreamReader(in, UTF_8));
+		if (currentState != State.INIT)
+			throw new IllegalStateException("Sessione gia' avviata");
+		currentState = State.FAILED;
+		initiator = isInitiator;
 		BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, UTF_8));
 
 		if (isInitiator) {
@@ -96,20 +166,26 @@ public class AJN_DiscoveryProtocolHandler {
 			writer.flush();
 
 			// 2. Attendo DISCOVERY_HELLO_ACK
-			String response = reader.readLine();
+			String response = readProtocolLine(in);
 			if (response != null && response.startsWith("DISCOVERY_HELLO_ACK:")) {
 				String[] parts = response.split(":");
+				if (parts.length != 3) throw new IOException("ACK discovery non valido");
 				this.remoteNonce = hexToBytes(parts[1]);
+				if (remoteNonce.length != localNonce.length)
+					throw new IOException("Lunghezza nonce remoto non valida");
 				this.currentState = State.HELLO_EXCHANGED;
 				LOG.info("[FASE 3] Handshake completato con successo (Iniziatore)");
 				return true;
 			}
 		} else {
 			// 1. Ricevo DISCOVERY_HELLO
-			String line = reader.readLine();
+			String line = readProtocolLine(in);
 			if (line != null && line.startsWith("DISCOVERY_HELLO:")) {
 				String[] parts = line.split(":");
+				if (parts.length != 3) throw new IOException("Hello discovery non valido");
 				this.remoteNonce = hexToBytes(parts[1]);
+				if (remoteNonce.length != localNonce.length)
+					throw new IOException("Lunghezza nonce remoto non valida");
 
 				// 2. Rispondo con DISCOVERY_HELLO_ACK
 				writer.write("DISCOVERY_HELLO_ACK:" + bytesToHex(localNonce) + ":" + sessionId + "\n");
@@ -131,51 +207,86 @@ public class AJN_DiscoveryProtocolHandler {
 	/**
 	 * [FASE 4] Esegue lo scambio e la verifica della prova di ruolo AJN (SANDBOX / TRUSTED).
 	 *
-	 * @param in            InputStream della Socket.
-	 * @param out           OutputStream della Socket.
-	 * @param localRole     Ruolo AJN del nodo locale.
-	 * @param localKeyPair  Coppia di chiavi d'identità del nodo locale.
-	 * @param listener      Callback di notifica dell'esito.
-	 * @return true se il ruolo del nodo remoto è stato verificato con successo.
+	 * @param in                    InputStream della Socket.
+	 * @param out                   OutputStream della Socket.
+	 * @param localRole             Ruolo AJN del nodo locale.
+	 * @param localSignatureKeyPair Coppia di chiavi di firma Ed25519 dell'autore locale.
+	 * @param listener              Callback di notifica dell'esito.
+	 * @return true se la firma ed il nonce del nodo remoto sono stati verificati con successo.
 	 */
-	public boolean exchangeAndVerifyRoleProof(InputStream in, OutputStream out, AJN_Role localRole,
-			KeyPair localKeyPair, ProtocolListener listener) throws IOException {
+	public boolean exchangeAndVerifyRoleProof(
+			InputStream in,
+			OutputStream out,
+			AJN_Role localRole,
+			KeyPair localSignatureKeyPair,
+			ProtocolListener listener) throws IOException {
 
 		if (currentState != State.HELLO_EXCHANGED) {
 			LOG.warning("[FASE 4] Impossibile scambiare la prova di ruolo: stato non valido (" + currentState + ")");
 			return false;
 		}
+		if (!KEY_TYPE_SIGNATURE.equals(localSignatureKeyPair.getPrivate().getKeyType()))
+			throw new IllegalArgumentException("La chiave dell'autore deve essere Ed25519");
+		currentState = State.FAILED;
 
-		BufferedReader reader = new BufferedReader(new InputStreamReader(in, UTF_8));
 		BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, UTF_8));
 
 		try {
-			// 1. Genero la mia prova AJN firmata ed25519 usando il nonce remoto ricevuto
-			byte[] rawPubKey = localKeyPair.getPublic().getEncoded();
-			RoleProof myProof = roleProofManager.createRoleProof(localRole, remoteNonce, localKeyPair.getPrivate(), rawPubKey);
+			// 1. Estraggo la chiave pubblica di firma Ed25519 e la chiave d'accordo Curve25519
+			byte[] rawAuthorPubKey = localSignatureKeyPair.getPublic().getEncoded();
+			byte[] rawAgreementPubKey = localAgreementKeyPair.getPublic().getEncoded();
 
-			// 2. Trasmetto la mia prova AJN sul canale
-			writer.write("AJN_PROOF_AUTH:" + myProof.getRole().name() + ":" + myProof.getTimestamp() + ":"
-					+ bytesToHex(myProof.getRawPublicKey()) + ":" + bytesToHex(myProof.getSignature()) + "\n");
+			// 2. Genero la mia prova AJN firmata ed25519 usando il nonce remoto ed inclusiva della chiave d'accordo
+			RoleProof myProof = roleProofManager.createRoleProof(
+					localRole,
+					remoteNonce,
+					localSignatureKeyPair.getPrivate(),
+					rawAuthorPubKey,
+					rawAgreementPubKey
+			);
+
+			// 3. Trasmetto la mia prova AJN sul canale
+			writer.write("AJN_PROOF_AUTH:" + myProof.getClaimedRole().name() + ":" + myProof.getTimestamp() + ":"
+					+ bytesToHex(myProof.getRawAuthorPublicKey()) + ":"
+					+ bytesToHex(myProof.getRawAgreementPublicKey()) + ":"
+					+ bytesToHex(myProof.getSignature()) + "\n");
 			writer.flush();
 
-			// 3. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto
-			String response = reader.readLine();
+			// 4. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto
+			String response = readProtocolLine(in);
 			if (response != null && response.startsWith("AJN_PROOF_AUTH:")) {
 				String[] parts = response.split(":");
-				AJN_Role remoteRole = AJN_Role.valueOf(parts[1]);
-				long remoteTimestamp = Long.parseLong(parts[2]);
-				byte[] remotePubKey = hexToBytes(parts[3]);
-				byte[] remoteSignature = hexToBytes(parts[4]);
+				if (parts.length != 6) throw new IOException("Prova AJN non valida");
+				AJN_Role remoteRole;
+				long remoteTimestamp;
+				try {
+					remoteRole = AJN_Role.valueOf(parts[1]);
+					remoteTimestamp = Long.parseLong(parts[2]);
+				} catch (IllegalArgumentException e) {
+					throw new IOException("Prova AJN non valida", e);
+				}
+				byte[] remoteAuthorPubKey = hexToBytes(parts[3]);
+				byte[] remoteAgreementPubKey = hexToBytes(parts[4]);
+				byte[] remoteSignature = hexToBytes(parts[5]);
 
-				RoleProof remoteProof = new RoleProof(remoteRole, remoteTimestamp, remoteSignature, remotePubKey);
+				RoleProof remoteProof = new RoleProof(
+						remoteRole,
+						remoteTimestamp,
+						remoteSignature,
+						remoteAuthorPubKey,
+						remoteAgreementPubKey
+				);
 
-				// 4. Verifico la prova crittografica del nodo remoto usando il mio nonce locale
-				boolean isValid = roleProofManager.verifyRoleProof(remoteProof, localNonce);
-				if (isValid) {
+				// 5. Verifico l'autenticità dell'origine ed il legato crittografico con la chiave ECDH
+				RoleVerificationStatus status = roleProofManager.verifyRoleProofStatus(remoteProof, localNonce);
+				if (status != RoleVerificationStatus.INVALID) {
+					PublicKey remoteAgreementKey = crypto.getAgreementKeyParser()
+							.parsePublicKey(remoteAgreementPubKey.clone());
+					agreementSession = new AgreementSession(localAgreementKeyPair,
+							remoteAgreementKey, localNonce, remoteNonce, initiator);
 					this.currentState = State.ROLE_VERIFIED;
-					listener.onRoleVerified(remoteRole, remotePubKey);
-					LOG.info("[FASE 4] Ruolo del nodo remoto verificato con successo: " + remoteRole);
+					listener.onRoleVerified(remoteRole, remoteAuthorPubKey, remoteAgreementPubKey, status);
+					LOG.info("[FASE 4] Prova dell'origine e chiavi verificate. Ruolo autodichiarato: " + remoteRole + " (Status: " + status + ")");
 					return true;
 				} else {
 					LOG.warning("[FASE 4] Verifica della firma della prova AJN fallita per il nodo remoto");
@@ -203,8 +314,6 @@ public class AJN_DiscoveryProtocolHandler {
 		writer.flush();
 		this.currentState = State.REQUEST_PENDING;
 		LOG.info("[FASE 5] Inviata richiesta di contatto a " + alias);
-
-		//bisognerà usare line.split(":", 3)
 	}
 
 	/**
@@ -238,12 +347,35 @@ public class AJN_DiscoveryProtocolHandler {
 		return sb.toString();
 	}
 
-	private static byte[] hexToBytes(String hex) {
+	@Nullable
+	private static String readProtocolLine(InputStream in) throws IOException {
+		ByteArrayOutputStream line = new ByteArrayOutputStream();
+		int b;
+		while ((b = in.read()) != -1) {
+			if (b == '\n') {
+				byte[] bytes = line.toByteArray();
+				int length = bytes.length;
+				if (length > 0 && bytes[length - 1] == '\r') length--;
+				return new String(bytes, 0, length, UTF_8);
+			}
+			if (line.size() >= 4096)
+				throw new IOException("Messaggio discovery troppo lungo");
+			line.write(b);
+		}
+		if (line.size() == 0) return null;
+		throw new IOException("Messaggio discovery incompleto");
+	}
+
+	private static byte[] hexToBytes(String hex) throws IOException {
 		int len = hex.length();
+		if (len % 2 != 0) throw new IOException("Esadecimale non valido");
 		byte[] data = new byte[len / 2];
 		for (int i = 0; i < len; i += 2) {
-			data[i / 2] = (byte) ((Character.digit(hex.charAt(i), 16) << 4)
-					+ Character.digit(hex.charAt(i + 1), 16));
+			int high = Character.digit(hex.charAt(i), 16);
+			int low = Character.digit(hex.charAt(i + 1), 16);
+			if (high < 0 || low < 0)
+				throw new IOException("Esadecimale non valido");
+			data[i / 2] = (byte) ((high << 4) + low);
 		}
 		return data;
 	}

@@ -2,13 +2,11 @@ package org.briarproject.bramble.plugin.bluetooth.ajndiscovery;
 
 import org.briarproject.bramble.api.contact.Contact;
 import org.briarproject.bramble.api.contact.ContactExchangeManager;
-import org.briarproject.bramble.api.contact.event.ContactAddedEvent;
 import org.briarproject.bramble.api.crypto.CryptoComponent;
 import org.briarproject.bramble.api.crypto.KeyPair;
 import org.briarproject.bramble.api.crypto.PublicKey;
 import org.briarproject.bramble.api.crypto.SecretKey;
 import org.briarproject.bramble.api.db.DbException;
-import org.briarproject.bramble.api.event.EventBus;
 import org.briarproject.bramble.api.plugin.TransportConnectionReader;
 import org.briarproject.bramble.api.plugin.TransportConnectionWriter;
 import org.briarproject.bramble.api.plugin.duplex.DuplexTransportConnection;
@@ -27,6 +25,7 @@ import javax.inject.Singleton;
 
 import static java.util.logging.Level.WARNING;
 import static java.util.logging.Logger.getLogger;
+import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_DiscoveryProtocolHandler.AgreementSession;
 
 /**
  * Ponte tra la nuova scoperta automatizzata AJN e il motore di Key Agreement & Contact Exchange di Briar.
@@ -47,16 +46,13 @@ public class AJN_KeyAgreementBridge {
 
 	private final CryptoComponent crypto;
 	private final ContactExchangeManager contactExchangeManager;
-	private final EventBus eventBus;
 
 	@Inject
 	public AJN_KeyAgreementBridge(
 			CryptoComponent crypto,
-			ContactExchangeManager contactExchangeManager,
-			EventBus eventBus) {
+			ContactExchangeManager contactExchangeManager) {
 		this.crypto = crypto;
 		this.contactExchangeManager = contactExchangeManager;
-		this.eventBus = eventBus;
 	}
 
 	/**
@@ -66,22 +62,20 @@ public class AJN_KeyAgreementBridge {
 	 *
 	 * @param in              InputStream della Socket I/O attiva.
 	 * @param out             OutputStream della Socket I/O attiva.
-	 * @param localKeyPair    Coppia di chiavi del nodo locale per l'accordo Diffie-Hellman.
-	 * @param remotePublicKey Chiave pubblica del nodo remoto autenticata nella Fase 4.
-	 * @param localNonce      Nonce casuale generato dal nodo locale.
-	 * @param remoteNonce     Nonce casuale generato dal nodo remoto.
-	 * @param isInitiator     true se il nodo locale ha avviato la richiesta (ruolo Alice).
+	 * @param session Dati d'accordo della sessione con prova firmata valida.
+	 *                Il chiamante deve ottenere il consenso prima dello scambio.
 	 * @return Il nuovo {@link Contact} aggiunto con successo nel DB di Briar.
 	 */
 	public Contact performContactExchange(
 			InputStream in,
 			OutputStream out,
-			KeyPair localKeyPair,
-			PublicKey remotePublicKey,
-			byte[] localNonce,
-			byte[] remoteNonce,
-			boolean isInitiator) throws IOException, DbException {
+			AgreementSession session) throws IOException, DbException {
 
+		KeyPair localKeyPair = session.getLocalKeyPair();
+		PublicKey remotePublicKey = session.getRemotePublicKey();
+		byte[] localNonce = session.getLocalNonce();
+		byte[] remoteNonce = session.getRemoteNonce();
+		boolean isInitiator = session.isInitiator();
 		LOG.info("[FASE 6] Avvio del ponte di Contact Exchange automatico Briar (IsInitiator: " + isInitiator + ")");
 
 		try {
@@ -110,12 +104,9 @@ public class AJN_KeyAgreementBridge {
 			DuplexTransportConnection connection = createDuplexConnection(in, out);
 
 			// 5. Esegue lo scambio di identità (Author, firme, proprietà di trasporto) e salva nel DB
-			Contact contact = contactExchangeManager.exchangeContacts(connection, masterKey, isInitiator, true);
+			Contact contact = contactExchangeManager.exchangeContacts(connection, masterKey, isInitiator, false);
 
 			LOG.info("[FASE 6] Nuovo contatto AJN registrato con successo nel DB Briar: " + contact.getAuthor().getName());
-
-			// 6. Notifica la UI e il sistema tramite l'EventBus di Briar
-			eventBus.broadcast(new ContactAddedEvent(contact.getId(), true));
 
 			return contact;
 
