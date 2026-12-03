@@ -40,6 +40,7 @@ import static java.util.logging.Logger.getLogger;
 
 /**
  * Gestisce l'Advertising e lo Scanning BLE nativo Android per la scoperta di nodi AJN.
+ * [FASE 1] e [FASE 2]
  */
 @Singleton
 @MethodsNotNullByDefault

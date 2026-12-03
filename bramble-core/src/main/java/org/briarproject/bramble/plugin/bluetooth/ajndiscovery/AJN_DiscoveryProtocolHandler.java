@@ -26,7 +26,6 @@ import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RolePro
 
 /**
  * Gestisce l'esecuzione del protocollo applicativo di pre-handshake e richiesta contatto su Socket I/O.
- * 
  * Fasi della comunicazione implementate:
  * - FASE 3: Handshake Inizializzazione Sessione (DISCOVERY_HELLO / ACK)
  * - FASE 4: Prova AJN e Autenticazione del Ruolo (AJN_PROOF_AUTH / VERIFY)
@@ -204,6 +203,8 @@ public class AJN_DiscoveryProtocolHandler {
 		writer.flush();
 		this.currentState = State.REQUEST_PENDING;
 		LOG.info("[FASE 5] Inviata richiesta di contatto a " + alias);
+
+		//bisognerà usare line.split(":", 3)
 	}
 
 	/**

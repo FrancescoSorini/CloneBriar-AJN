@@ -32,6 +32,10 @@ public class AJN_RoleProofManager {
 	private static final String PROOF_LABEL = "org.briarproject.ajn.ROLE_PROOF_SIGNATURE";
 	private static final long MAX_CLOCK_SKEW_MS = TimeUnit.MINUTES.toMillis(10);
 
+	/**
+	 *
+	 * Classe per formattare la prova che un telefono invia all'altro
+	 * */
 	public static class RoleProof {
 		private final AJN_Role role;
 		private final long timestamp;
@@ -95,12 +99,12 @@ public class AJN_RoleProofManager {
 	 *
 	 * @param proof              La prova di ruolo ricevuta dal nodo remoto.
 	 * @param expectedNonce      Il nonce di sessione che abbiamo inviato al nodo remoto.
-	 * @return true se la firma è valida ed il timestamp rientra nella tolleranza di 5 minuti.
+	 * @return true se la firma è valida ed il timestamp rientra nella tolleranza di 10 minuti.
 	 */
 	public boolean verifyRoleProof(RoleProof proof, byte[] expectedNonce) {
 		long now = clock.currentTimeMillis();
 
-		// 1. Controllo Replay Attack: Verifico il timestamp del mittente (tolleranza 5 min)
+		// 1. Controllo Replay Attack: Verifico il timestamp del mittente (tolleranza 10 min)
 		if (Math.abs(now - proof.getTimestamp()) > MAX_CLOCK_SKEW_MS) {
 			LOG.warning("Prova AJN rifiutata: timestamp scaduto o non valido. Delta: " + (now - proof.getTimestamp()) + " ms");
 			return false;
