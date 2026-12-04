@@ -104,7 +104,9 @@ public class AJN_KeyAgreementBridge {
 			DuplexTransportConnection connection = createDuplexConnection(in, out);
 
 			// 5. Esegue lo scambio di identità (Author, firme, proprietà di trasporto) e salva nel DB
-			Contact contact = contactExchangeManager.exchangeContacts(connection, masterKey, isInitiator, false);
+			Contact contact = contactExchangeManager.exchangeContacts(connection,
+					masterKey, isInitiator, false,
+					session.getRemoteAuthorPublicKey());
 
 			LOG.info("[FASE 6] Nuovo contatto AJN registrato con successo nel DB Briar: " + contact.getAuthor().getName());
 

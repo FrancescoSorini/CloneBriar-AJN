@@ -364,6 +364,13 @@
 		</activity>
 
 		<activity
+			android:name="org.briarproject.briar.android.contact.ajndiscover.AJN_DiscoverMembersActivity"
+			android:exported="false"
+			android:label="@string/ajn_discover_title"
+			android:parentActivityName="org.briarproject.briar.android.navdrawer.NavDrawerActivity"
+			android:theme="@style/BriarTheme.NoActionBar" />
+
+		<activity
 			android:name="org.briarproject.briar.android.introduction.IntroductionActivity"
 			android:exported="false"
 			android:label="@string/introduction_activity_title"

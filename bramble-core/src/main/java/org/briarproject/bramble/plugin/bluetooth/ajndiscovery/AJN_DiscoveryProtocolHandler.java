@@ -7,11 +7,10 @@ import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;
 import org.briarproject.nullsafety.ParametersNotNullByDefault;
 
-import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.security.GeneralSecurityException;
@@ -43,7 +42,6 @@ public class AJN_DiscoveryProtocolHandler {
 
 	private static final Logger LOG = getLogger(AJN_DiscoveryProtocolHandler.class.getName());
 	private static final int PROTOCOL_MESSAGE_MAX_LENGTH = 4096;
-	private static final int TEXT_BUFFER_SIZE = 8192;
 
 	public enum State {
 		INIT,
@@ -75,33 +73,21 @@ public class AJN_DiscoveryProtocolHandler {
 	private boolean initiator;
 
 	/**
-	 * Reader testuale unico riutilizzato per tutte le fasi (3-5).
-	 * Viene inizializzato una sola volta in performHandshake() e riusato da
-	 * exchangeAndVerifyRoleProof(), sendContactRequest(), sendContactResponse().
-	 * Questo evita il data loss che potrebbe verificarsi se ogni fase creasse
-	 * un proprio reader con buffer indipendente: il primo reader potrebbe
-	 * bufferizzare byte che appartengono al messaggio successivo, rendendoli
-	 * invisibili al secondo reader.
-	 * <p>
-	 * Valido fino al passaggio a Briar BAP in FASE 6.
-	 */
-	@Nullable
-	private BufferedReader textReader;
-
-	/**
 	 * Dati d'accordo legati alla prova firmata, non una verifica d'identità
 	 * o del consenso dell'utente.
 	 */
 	public static final class AgreementSession {
 		private final KeyPair localKeyPair;
-		private final PublicKey remotePublicKey;
+		private final PublicKey remotePublicKey, remoteAuthorPublicKey;
 		private final byte[] localNonce, remoteNonce;
 		private final boolean initiator;
 
 		AgreementSession(KeyPair localKeyPair, PublicKey remotePublicKey,
+				PublicKey remoteAuthorPublicKey,
 				byte[] localNonce, byte[] remoteNonce, boolean initiator) {
 			this.localKeyPair = localKeyPair;
 			this.remotePublicKey = remotePublicKey;
+			this.remoteAuthorPublicKey = remoteAuthorPublicKey;
 			this.localNonce = localNonce.clone();
 			this.remoteNonce = remoteNonce.clone();
 			this.initiator = initiator;
@@ -113,6 +99,10 @@ public class AJN_DiscoveryProtocolHandler {
 
 		PublicKey getRemotePublicKey() {
 			return remotePublicKey;
+		}
+
+		PublicKey getRemoteAuthorPublicKey() {
+			return remoteAuthorPublicKey;
 		}
 
 		byte[] getLocalNonce() {
@@ -177,14 +167,6 @@ public class AJN_DiscoveryProtocolHandler {
 		currentState = State.FAILED;
 		initiator = isInitiator;
 
-		// Inizializza il reader testuale una sola volta (PUNTO 5 FIX)
-		if (textReader == null) {
-			textReader = new BufferedReader(
-				new InputStreamReader(in, UTF_8),
-				TEXT_BUFFER_SIZE
-			);
-		}
-
 		BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, UTF_8));
 
 		if (isInitiator) {
@@ -193,7 +175,7 @@ public class AJN_DiscoveryProtocolHandler {
 			writer.flush();
 
 			// 2. Attendo DISCOVERY_HELLO_ACK
-			String response = textReader.readLine();
+			String response = readProtocolLine(in);
 			if (response != null && response.startsWith("DISCOVERY_HELLO_ACK:")) {
 				String[] parts = response.split(":");
 				if (parts.length != 3) throw new IOException("ACK discovery non valido");
@@ -206,7 +188,7 @@ public class AJN_DiscoveryProtocolHandler {
 			}
 		} else {
 			// 1. Ricevo DISCOVERY_HELLO
-			String line = textReader.readLine();
+			String line = readProtocolLine(in);
 			if (line != null && line.startsWith("DISCOVERY_HELLO:")) {
 				String[] parts = line.split(":");
 				if (parts.length != 3) throw new IOException("Hello discovery non valido");
@@ -279,8 +261,8 @@ public class AJN_DiscoveryProtocolHandler {
 					+ bytesToHex(myProof.getSignature()) + "\n");
 			writer.flush();
 
-			// 4. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto (PUNTO 5 FIX: riusa textReader)
-			String response = textReader.readLine();
+			// 4. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto
+			String response = readProtocolLine(in);
 			if (response != null && response.startsWith("AJN_PROOF_AUTH:")) {
 				String[] parts = response.split(":");
 				if (parts.length != 6) throw new IOException("Prova AJN non valida");
@@ -309,8 +291,11 @@ public class AJN_DiscoveryProtocolHandler {
 				if (status != RoleVerificationStatus.INVALID) {
 					PublicKey remoteAgreementKey = crypto.getAgreementKeyParser()
 							.parsePublicKey(remoteAgreementPubKey.clone());
+					PublicKey remoteAuthorKey = crypto.getSignatureKeyParser()
+							.parsePublicKey(remoteAuthorPubKey.clone());
 					agreementSession = new AgreementSession(localAgreementKeyPair,
-							remoteAgreementKey, localNonce, remoteNonce, initiator);
+							remoteAgreementKey, remoteAuthorKey, localNonce,
+							remoteNonce, initiator);
 					this.currentState = State.ROLE_VERIFIED;
 					listener.onRoleVerified(remoteRole, remoteAuthorPubKey, remoteAgreementPubKey, status);
 					LOG.info("[FASE 4] Prova dell'origine e chiavi verificate. Ruolo autodichiarato: " + remoteRole + " (Status: " + status + ")");
@@ -336,11 +321,49 @@ public class AJN_DiscoveryProtocolHandler {
 	 * [FASE 5] Invia la richiesta di contatto dal nodo richiedente al nodo destinatario.
 	 */
 	public void sendContactRequest(OutputStream out, String alias, String message) throws IOException {
+		if (alias.indexOf(':') >= 0 || alias.indexOf('\n') >= 0 ||
+				alias.indexOf('\r') >= 0 || message.indexOf('\n') >= 0 ||
+				message.indexOf('\r') >= 0)
+			throw new IOException("Richiesta di contatto non valida");
 		BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, UTF_8));
 		writer.write("CONTACT_REQUEST:" + alias + ":" + message + "\n");
 		writer.flush();
 		this.currentState = State.REQUEST_PENDING;
 		LOG.info("[FASE 5] Inviata richiesta di contatto a " + alias);
+	}
+
+	/**
+	 * Riceve una richiesta solo dopo aver verificato la prova firmata del peer.
+	 */
+	public void receiveContactRequest(InputStream in, ProtocolListener listener)
+			throws IOException {
+		if (currentState != State.ROLE_VERIFIED)
+			throw new IllegalStateException("Prova remota non verificata");
+		String line = readProtocolLine(in);
+		if (line == null || !line.startsWith("CONTACT_REQUEST:"))
+			throw new IOException("Richiesta di contatto non valida");
+		String[] parts = line.split(":", 3);
+		if (parts.length != 3 || parts[1].isEmpty())
+			throw new IOException("Richiesta di contatto non valida");
+		currentState = State.REQUEST_PENDING;
+		listener.onContactRequestReceived(parts[1], parts[2]);
+	}
+
+	/**
+	 * Riceve e restituisce la decisione relativa alla richiesta inviata.
+	 */
+	public boolean receiveContactResponse(InputStream in, ProtocolListener listener)
+			throws IOException {
+		if (currentState != State.REQUEST_PENDING)
+			throw new IllegalStateException("Richiesta non pendente");
+		String line = readProtocolLine(in);
+		boolean accepted;
+		if ("CONTACT_RESPONSE:ACCEPTED".equals(line)) accepted = true;
+		else if ("CONTACT_RESPONSE:REJECTED".equals(line)) accepted = false;
+		else throw new IOException("Risposta di contatto non valida");
+		currentState = accepted ? State.ACCEPTED : State.REJECTED;
+		listener.onContactResponseReceived(accepted);
+		return accepted;
 	}
 
 	/**
@@ -364,17 +387,27 @@ public class AJN_DiscoveryProtocolHandler {
 		LOG.info("[FASE 6] Trasmesso payload BAP per l'avvio del Key Agreement nativo Briar");
 	}
 
-	/**
-	 * Libera il reader testuale e le risorse associate.
-	 * Deve essere chiamato esplicitamente quando la sessione di protocollo termina
-	 * o quando il controllo passa a Briar BAP (FASE 6).
-	 */
+	/** Lo stream resta al chiamante e non viene bufferizzato dal protocollo. */
 	public void closeTextReader() throws IOException {
-		if (textReader != null) {
-			textReader.close();
-			textReader = null;
-			LOG.fine("TextReader chiuso e risorse liberate");
+	}
+
+	@Nullable
+	private static String readProtocolLine(InputStream in) throws IOException {
+		ByteArrayOutputStream line = new ByteArrayOutputStream();
+		int b;
+		while ((b = in.read()) != -1) {
+			if (b == '\n') {
+				byte[] bytes = line.toByteArray();
+				int length = bytes.length;
+				if (length > 0 && bytes[length - 1] == '\r') length--;
+				return new String(bytes, 0, length, UTF_8);
+			}
+			if (line.size() >= PROTOCOL_MESSAGE_MAX_LENGTH)
+				throw new IOException("Messaggio discovery troppo lungo");
+			line.write(b);
 		}
+		if (line.size() == 0) return null;
+		throw new IOException("Messaggio discovery incompleto");
 	}
 
 	private static byte[] hexToBytes(String hex) throws IOException {

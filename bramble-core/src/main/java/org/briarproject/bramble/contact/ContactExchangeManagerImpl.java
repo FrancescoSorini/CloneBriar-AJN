@@ -38,6 +38,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.Map;
 import java.util.logging.Logger;
 
@@ -112,19 +113,27 @@ class ContactExchangeManagerImpl implements ContactExchangeManager {
 	public Contact exchangeContacts(DuplexTransportConnection conn,
 			SecretKey masterKey, boolean alice,
 			boolean verified) throws IOException, DbException {
-		return exchange(null, conn, masterKey, alice, verified);
+		return exchange(null, conn, masterKey, alice, verified, null);
+	}
+
+	@Override
+	public Contact exchangeContacts(DuplexTransportConnection conn,
+			SecretKey masterKey, boolean alice, boolean verified,
+			PublicKey expectedAuthorKey) throws IOException, DbException {
+		return exchange(null, conn, masterKey, alice, verified, expectedAuthorKey);
 	}
 
 	@Override
 	public Contact exchangeContacts(PendingContactId p,
 			DuplexTransportConnection conn, SecretKey masterKey, boolean alice,
 			boolean verified) throws IOException, DbException {
-		return exchange(p, conn, masterKey, alice, verified);
+		return exchange(p, conn, masterKey, alice, verified, null);
 	}
 
 	private Contact exchange(@Nullable PendingContactId p,
 			DuplexTransportConnection conn, SecretKey masterKey, boolean alice,
-			boolean verified) throws IOException, DbException {
+			boolean verified, @Nullable PublicKey expectedAuthorKey)
+			throws IOException, DbException {
 		// Get the transport connection's input and output streams
 		InputStream in = conn.getReader().getInputStream();
 		OutputStream out = conn.getWriter().getOutputStream();
@@ -177,6 +186,11 @@ class ContactExchangeManagerImpl implements ContactExchangeManager {
 
 		// Verify the contact's signature
 		PublicKey remotePublicKey = remoteInfo.author.getPublicKey();
+		if (expectedAuthorKey != null && !MessageDigest.isEqual(
+				expectedAuthorKey.getEncoded(), remotePublicKey.getEncoded())) {
+			LOG.warning("Contact author does not match the discovery proof");
+			throw new FormatException();
+		}
 		if (!contactExchangeCrypto.verify(remotePublicKey,
 				masterKey, !alice, remoteInfo.signature)) {
 			LOG.warning("Invalid signature");

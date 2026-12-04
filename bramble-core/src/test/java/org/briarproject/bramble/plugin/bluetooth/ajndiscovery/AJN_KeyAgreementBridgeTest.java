@@ -87,10 +87,12 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 		KeyPair localKeyPair = mock(KeyPair.class);
 		PublicKey localPublicKey = mock(PublicKey.class);
 		PublicKey remotePublicKey = mock(PublicKey.class);
+		PublicKey remoteAuthorPublicKey = mock(PublicKey.class);
 
 		lenient().when(localKeyPair.getPublic()).thenReturn(localPublicKey);
 		lenient().when(localPublicKey.getEncoded()).thenReturn(new byte[32]);
 		lenient().when(remotePublicKey.getEncoded()).thenReturn(new byte[32]);
+		lenient().when(remoteAuthorPublicKey.getEncoded()).thenReturn(new byte[32]);
 
 		byte[] localNonce = new byte[16];
 		byte[] remoteNonce = new byte[16];
@@ -101,6 +103,7 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 		agreementSession = new AJN_DiscoveryProtocolHandler.AgreementSession(
 				localKeyPair,
 				remotePublicKey,
+				remoteAuthorPublicKey,
 				localNonce,
 				remoteNonce,
 				true  // isInitiator
@@ -121,7 +124,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				any(),           // connection
 				any(),           // masterKey
 				anyBoolean(),    // isInitiator
-				eq(false)        // verified = false
+				eq(false),       // verified = false
+				any(PublicKey.class)
 		)).thenReturn(mockContact);
 
 		// Esecuzione
@@ -132,7 +136,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				any(),
 				any(),
 				anyBoolean(),
-				eq(false)  // Deve essere sempre false
+				eq(false),
+				any(PublicKey.class)
 		);
 
 		assertNotNull(result);
@@ -156,7 +161,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				any(),
 				any(),
 				anyBoolean(),
-				anyBoolean()
+				anyBoolean(),
+				any(PublicKey.class)
 		)).thenAnswer(invocation -> {
 			// Simula che il database generi un ContactAddedEvent
 			eventCount.incrementAndGet();
@@ -173,7 +179,7 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 
 		// Verifica che exchangeContacts sia stato chiamato una sola volta
 		verify(contactExchangeManager, times(1)).exchangeContacts(
-				any(), any(), anyBoolean(), anyBoolean()
+				any(), any(), anyBoolean(), anyBoolean(), any(PublicKey.class)
 		);
 
 		assertNotNull(result);
@@ -204,7 +210,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				.thenReturn(mockMasterKey);
 
 		when(contactExchangeManager.exchangeContacts(
-				any(), eq(mockMasterKey), eq(true), eq(false)
+				any(), eq(mockMasterKey), eq(true), eq(false),
+				any(PublicKey.class)
 		)).thenReturn(mockContact);
 
 		// Esecuzione
@@ -276,7 +283,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				any(),
 				any(SecretKey.class),
 				anyBoolean(),
-				anyBoolean()
+				anyBoolean(),
+				any(PublicKey.class)
 		)).thenReturn(mockContact);
 
 		// Esecuzione
@@ -289,7 +297,8 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 				any(),
 				eq(mockMasterKey),  // Deve essere la masterKey derivata
 				anyBoolean(),
-				anyBoolean()
+				anyBoolean(),
+				any(PublicKey.class)
 		);
 
 		assertNotNull(result);
@@ -304,16 +313,19 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 		KeyPair local = mock(KeyPair.class);
 		PublicKey localPublic = mock(PublicKey.class);
 		PublicKey remote = mock(PublicKey.class);
+		PublicKey remoteAuthor = mock(PublicKey.class);
 		when(local.getPublic()).thenReturn(localPublic);
 		when(localPublic.getEncoded()).thenReturn(new byte[] {5});
 		when(remote.getEncoded()).thenReturn(new byte[] {6});
+		when(remoteAuthor.getEncoded()).thenReturn(new byte[] {7});
 		byte[] localNonce = {1, 2};
 		byte[] remoteNonce = {3, 4};
 		AJN_DiscoveryProtocolHandler.AgreementSession responder =
 				new AJN_DiscoveryProtocolHandler.AgreementSession(local, remote,
+						remoteAuthor,
 						localNonce, remoteNonce, false);
 		when(contactExchangeManager.exchangeContacts(any(), any(), eq(false),
-				eq(false))).thenReturn(mockContact);
+				eq(false), any(PublicKey.class))).thenReturn(mockContact);
 
 		bridge.performContactExchange(inputStream, outputStream, responder);
 
@@ -334,12 +346,12 @@ public class AJN_KeyAgreementBridgeTest extends BrambleTestCase {
 	@Test
 	public void testExchangeUsesOriginalStreams() throws Exception {
 		when(contactExchangeManager.exchangeContacts(any(), any(), eq(true),
-				eq(false))).thenReturn(mockContact);
+				eq(false), any(PublicKey.class))).thenReturn(mockContact);
 		bridge.performContactExchange(inputStream, outputStream, agreementSession);
 		ArgumentCaptor<DuplexTransportConnection> connection =
 				ArgumentCaptor.forClass(DuplexTransportConnection.class);
 		verify(contactExchangeManager).exchangeContacts(connection.capture(), any(),
-				eq(true), eq(false));
+				eq(true), eq(false), any(PublicKey.class));
 		assertSame(inputStream, connection.getValue().getReader().getInputStream());
 		assertSame(outputStream, connection.getValue().getWriter().getOutputStream());
 	}

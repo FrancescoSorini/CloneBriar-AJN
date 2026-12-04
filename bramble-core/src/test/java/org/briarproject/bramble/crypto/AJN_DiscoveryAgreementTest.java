@@ -159,6 +159,13 @@ public class AJN_DiscoveryAgreementTest extends BrambleTestCase {
 		}
 
 		@Override
+		public Contact exchangeContacts(DuplexTransportConnection connection,
+				SecretKey masterKey, boolean alice, boolean verified,
+				org.briarproject.bramble.api.crypto.PublicKey expectedAuthorKey) {
+			return exchangeContacts(connection, masterKey, alice, verified);
+		}
+
+		@Override
 		public Contact exchangeContacts(PendingContactId pending,
 				DuplexTransportConnection connection, SecretKey masterKey,
 				boolean alice, boolean verified) {

@@ -16,6 +16,7 @@ import org.briarproject.briar.android.activity.ActivityComponent;
 import org.briarproject.briar.android.contact.add.nearby.AddNearbyContactActivity;
 import org.briarproject.briar.android.contact.add.remote.AddContactActivity;
 import org.briarproject.briar.android.contact.add.remote.PendingContactListActivity;
+import org.briarproject.briar.android.contact.ajndiscover.AJN_DiscoverMembersActivity;
 import org.briarproject.briar.android.conversation.ConversationActivity;
 import org.briarproject.briar.android.fragment.BaseFragment;
 import org.briarproject.briar.android.util.BriarSnackbarBuilder;
@@ -127,6 +128,8 @@ public class ContactListFragment extends BaseFragment
 			Intent intent =
 					new Intent(getContext(), AddNearbyContactActivity.class);
 			startActivity(intent);
+		} else if (itemId == R.id.action_discover_ajn_members) {
+			startActivity(new Intent(getContext(), AJN_DiscoverMembersActivity.class));
 		} else if (itemId == R.id.action_add_contact_remotely) {
 			startActivity(new Intent(getContext(), AddContactActivity.class));
 		}

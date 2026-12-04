@@ -11,6 +11,13 @@
 		app:showAsAction="never"/>
 
 	<item
+		android:id="@+id/action_discover_ajn_members"
+		android:icon="@drawable/ic_nearby"
+		android:orderInCategory="4"
+		android:title="@string/ajn_discover_title"
+		app:showAsAction="never"/>
+
+	<item
 		android:id="@+id/action_add_contact_remotely"
 		android:icon="@drawable/ic_link_menu"
 		android:orderInCategory="2"
