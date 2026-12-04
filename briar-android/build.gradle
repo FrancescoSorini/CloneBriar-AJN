@@ -86,6 +86,11 @@ android {
 		execution 'ANDROIDX_TEST_ORCHESTRATOR'
 		unitTests {
 			includeAndroidResources = true
+			all {
+				javaLauncher = javaToolchains.launcherFor {
+					languageVersion = JavaLanguageVersion.of(17)
+				}
+			}
 		}
 	}
 	namespace 'org.briarproject.briar'

@@ -10,6 +10,8 @@ allprojects {
 		tasks.withType(Test) {
 			// Allow tests to be re-run if any optional tests are enabled
 			outputs.upToDateWhen { System.getenv("OPTIONAL_TESTS") == null }
+			// Allow Byte Buddy on newer Java versions
+			systemProperty 'net.bytebuddy.experimental', 'true'
 			// Use entropy-gathering device specified on command line, if any
 			systemProperty 'java.security.egd', System.getProperty('java.security.egd')
 		}
@@ -35,6 +37,7 @@ buildscript {
 		bouncy_castle_version = '1.82'
 		junit_version = "4.13.2"
 		jmock_version = '2.12.0'
+		mockito_version = '5.1.1'
 		mockwebserver_version = '4.10.0'
 		onionwrapper_version = '0.1.7'
 	}

@@ -7,10 +7,11 @@ import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;
 import org.briarproject.nullsafety.ParametersNotNullByDefault;
 
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.security.GeneralSecurityException;
@@ -23,6 +24,7 @@ import javax.inject.Inject;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.logging.Level.WARNING;
 import static java.util.logging.Logger.getLogger;
+import static net.i2p.crypto.eddsa.Utils.bytesToHex;
 import static org.briarproject.bramble.api.crypto.CryptoConstants.KEY_TYPE_SIGNATURE;
 import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleProof;
 import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleVerificationStatus;
@@ -40,6 +42,8 @@ import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RolePro
 public class AJN_DiscoveryProtocolHandler {
 
 	private static final Logger LOG = getLogger(AJN_DiscoveryProtocolHandler.class.getName());
+	private static final int PROTOCOL_MESSAGE_MAX_LENGTH = 4096;
+	private static final int TEXT_BUFFER_SIZE = 8192;
 
 	public enum State {
 		INIT,
@@ -71,6 +75,20 @@ public class AJN_DiscoveryProtocolHandler {
 	private boolean initiator;
 
 	/**
+	 * Reader testuale unico riutilizzato per tutte le fasi (3-5).
+	 * Viene inizializzato una sola volta in performHandshake() e riusato da
+	 * exchangeAndVerifyRoleProof(), sendContactRequest(), sendContactResponse().
+	 * Questo evita il data loss che potrebbe verificarsi se ogni fase creasse
+	 * un proprio reader con buffer indipendente: il primo reader potrebbe
+	 * bufferizzare byte che appartengono al messaggio successivo, rendendoli
+	 * invisibili al secondo reader.
+	 * <p>
+	 * Valido fino al passaggio a Briar BAP in FASE 6.
+	 */
+	@Nullable
+	private BufferedReader textReader;
+
+	/**
 	 * Dati d'accordo legati alla prova firmata, non una verifica d'identità
 	 * o del consenso dell'utente.
 	 */
@@ -80,7 +98,7 @@ public class AJN_DiscoveryProtocolHandler {
 		private final byte[] localNonce, remoteNonce;
 		private final boolean initiator;
 
-		private AgreementSession(KeyPair localKeyPair, PublicKey remotePublicKey,
+		AgreementSession(KeyPair localKeyPair, PublicKey remotePublicKey,
 				byte[] localNonce, byte[] remoteNonce, boolean initiator) {
 			this.localKeyPair = localKeyPair;
 			this.remotePublicKey = remotePublicKey;
@@ -158,6 +176,15 @@ public class AJN_DiscoveryProtocolHandler {
 			throw new IllegalStateException("Sessione gia' avviata");
 		currentState = State.FAILED;
 		initiator = isInitiator;
+
+		// Inizializza il reader testuale una sola volta (PUNTO 5 FIX)
+		if (textReader == null) {
+			textReader = new BufferedReader(
+				new InputStreamReader(in, UTF_8),
+				TEXT_BUFFER_SIZE
+			);
+		}
+
 		BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, UTF_8));
 
 		if (isInitiator) {
@@ -166,7 +193,7 @@ public class AJN_DiscoveryProtocolHandler {
 			writer.flush();
 
 			// 2. Attendo DISCOVERY_HELLO_ACK
-			String response = readProtocolLine(in);
+			String response = textReader.readLine();
 			if (response != null && response.startsWith("DISCOVERY_HELLO_ACK:")) {
 				String[] parts = response.split(":");
 				if (parts.length != 3) throw new IOException("ACK discovery non valido");
@@ -179,7 +206,7 @@ public class AJN_DiscoveryProtocolHandler {
 			}
 		} else {
 			// 1. Ricevo DISCOVERY_HELLO
-			String line = readProtocolLine(in);
+			String line = textReader.readLine();
 			if (line != null && line.startsWith("DISCOVERY_HELLO:")) {
 				String[] parts = line.split(":");
 				if (parts.length != 3) throw new IOException("Hello discovery non valido");
@@ -252,8 +279,8 @@ public class AJN_DiscoveryProtocolHandler {
 					+ bytesToHex(myProof.getSignature()) + "\n");
 			writer.flush();
 
-			// 4. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto
-			String response = readProtocolLine(in);
+			// 4. Ricevo ed esamino la prova AJN trasmessa dal nodo remoto (PUNTO 5 FIX: riusa textReader)
+			String response = textReader.readLine();
 			if (response != null && response.startsWith("AJN_PROOF_AUTH:")) {
 				String[] parts = response.split(":");
 				if (parts.length != 6) throw new IOException("Prova AJN non valida");
@@ -327,10 +354,6 @@ public class AJN_DiscoveryProtocolHandler {
 		LOG.info("[FASE 5] Inviata risposta richiesta contatto: " + (accepted ? "ACCEPTED" : "REJECTED"));
 	}
 
-	// =========================================================================
-	// FASE 6: HAND-OFF AL KEY AGREEMENT BRIAR (BRIAR_BAP_INIT)
-	// =========================================================================
-
 	/**
 	 * [FASE 6] Trasmette il payload di commitment BAP per cedere lo socket a KeyAgreementProtocol.
 	 */
@@ -341,29 +364,17 @@ public class AJN_DiscoveryProtocolHandler {
 		LOG.info("[FASE 6] Trasmesso payload BAP per l'avvio del Key Agreement nativo Briar");
 	}
 
-	private static String bytesToHex(byte[] bytes) {
-		StringBuilder sb = new StringBuilder();
-		for (byte b : bytes) sb.append(String.format("%02x", b));
-		return sb.toString();
-	}
-
-	@Nullable
-	private static String readProtocolLine(InputStream in) throws IOException {
-		ByteArrayOutputStream line = new ByteArrayOutputStream();
-		int b;
-		while ((b = in.read()) != -1) {
-			if (b == '\n') {
-				byte[] bytes = line.toByteArray();
-				int length = bytes.length;
-				if (length > 0 && bytes[length - 1] == '\r') length--;
-				return new String(bytes, 0, length, UTF_8);
-			}
-			if (line.size() >= 4096)
-				throw new IOException("Messaggio discovery troppo lungo");
-			line.write(b);
+	/**
+	 * Libera il reader testuale e le risorse associate.
+	 * Deve essere chiamato esplicitamente quando la sessione di protocollo termina
+	 * o quando il controllo passa a Briar BAP (FASE 6).
+	 */
+	public void closeTextReader() throws IOException {
+		if (textReader != null) {
+			textReader.close();
+			textReader = null;
+			LOG.fine("TextReader chiuso e risorse liberate");
 		}
-		if (line.size() == 0) return null;
-		throw new IOException("Messaggio discovery incompleto");
 	}
 
 	private static byte[] hexToBytes(String hex) throws IOException {
