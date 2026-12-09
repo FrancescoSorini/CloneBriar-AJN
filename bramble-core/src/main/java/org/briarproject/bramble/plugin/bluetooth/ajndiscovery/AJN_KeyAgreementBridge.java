@@ -30,8 +30,9 @@ import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_Discove
 /**
  * Ponte tra la nuova scoperta automatizzata AJN e il motore di Key Agreement & Contact Exchange di Briar.
  * <p>
- * Questo ponte riceve lo stream I/O della socket aperta (Bluetooth RFCOMM o Wi-Fi Direct TCP) a seguito
- * dell'accettazione dell'utente (Fase 5) e incapsula i dati direttamente in {@link ContactExchangeManager},
+ * Questo ponte riceve gli stream di un trasporto bidirezionale, incluso il GATT
+ * sperimentale, a seguito dell'accettazione dell'utente (Fase 5) e li usa con
+ * {@link ContactExchangeManager},
  * aggiungendo il nuovo contatto nel database cifrato di Briar senza richiedere la scansione del QR Code.
  */
 @Singleton
@@ -56,12 +57,12 @@ public class AJN_KeyAgreementBridge {
 	}
 
 	/**
-	 * Converte i flussi della socket (InputStream/OutputStream) in una {@link DuplexTransportConnection}
+	 * Converte i flussi del trasporto in una {@link DuplexTransportConnection}
 	 * e deriverà in modo deterministico ed identico su entrambi i nodi la stessa masterKey mediante ECDH.
 	 * Esegue quindi lo scambio dei contatti Briar, registrando il nuovo utente nel database.
 	 *
-	 * @param in              InputStream della Socket I/O attiva.
-	 * @param out             OutputStream della Socket I/O attiva.
+	 * @param in              InputStream del trasporto attivo.
+	 * @param out             OutputStream del trasporto attivo.
 	 * @param session Dati d'accordo della sessione con prova firmata valida.
 	 *                Il chiamante deve ottenere il consenso prima dello scambio.
 	 * @return Il nuovo {@link Contact} aggiunto con successo nel DB di Briar.
@@ -108,7 +109,7 @@ public class AJN_KeyAgreementBridge {
 					masterKey, isInitiator, false,
 					session.getRemoteAuthorPublicKey());
 
-			LOG.info("[FASE 6] Nuovo contatto AJN registrato con successo nel DB Briar: " + contact.getAuthor().getName());
+			LOG.info("[FASE 6] Nuovo contatto AJN registrato nel DB Briar");
 
 			return contact;
 

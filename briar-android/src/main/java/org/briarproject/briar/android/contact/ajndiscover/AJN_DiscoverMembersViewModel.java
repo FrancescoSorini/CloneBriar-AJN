@@ -3,8 +3,6 @@ package org.briarproject.briar.android.contact.ajndiscover;
 import android.app.Application;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothServerSocket;
-import android.bluetooth.BluetoothSocket;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -20,6 +18,8 @@ import org.briarproject.bramble.api.lifecycle.IoExecutor;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_BrambleBLEDiscoveryEngine;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_DiscoveryProtocolHandler;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_EphemeralTokenGenerator;
+import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_GattTransport;
+import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_GattTransport.Session;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_KeyAgreementBridge;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleVerificationStatus;
@@ -28,11 +28,15 @@ import org.briarproject.briar.api.identity.AJN_ScoreManager;
 import org.briarproject.nullsafety.NotNullByDefault;
 
 import java.io.IOException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -49,7 +53,6 @@ import androidx.lifecycle.ViewModel;
 import static android.Manifest.permission.BLUETOOTH_CONNECT;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION.SDK_INT;
-import static org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_BrambleBLEDiscoveryEngine.AJN_SERVICE_UUID;
 
 @NotNullByDefault
 public class AJN_DiscoverMembersViewModel extends ViewModel {
@@ -74,15 +77,21 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			new MutableLiveData<>(Collections.emptyList());
 	private final MutableLiveData<IncomingRequest> incomingRequest =
 			new MutableLiveData<>();
+	private final MutableLiveData<Boolean> isLoading = new MutableLiveData<>(false);
+	private final MutableLiveData<List<String>> logs =
+			new MutableLiveData<>(Collections.emptyList());
+	private final List<String> logList = new ArrayList<>();
 	private final Object membersLock = new Object();
 	private final Map<String, DiscoveredMember> discoveredMembers =
 			new LinkedHashMap<>();
 	private final AtomicBoolean connectionBusy = new AtomicBoolean();
+	private final Object sessionLock = new Object();
+	private long sessionGeneration;
 
 	@Nullable
-	private BluetoothServerSocket serverSocket;
+	private AJN_GattTransport.Server gattServer;
 	@Nullable
-	private BluetoothSocket activeSocket;
+	private Session activeSession;
 	@Nullable
 	private PendingDecision pendingDecision;
 	private volatile boolean running;
@@ -126,6 +135,30 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		return incomingRequest;
 	}
 
+	public LiveData<Boolean> getIsLoading() {
+		return isLoading;
+	}
+
+	public LiveData<List<String>> getLogs() {
+		return logs;
+	}
+
+	public void clearLogs() {
+		synchronized (logList) {
+			logList.clear();
+			logs.postValue(Collections.emptyList());
+		}
+	}
+
+	private void log(String message) {
+		String timestamp = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
+		String entry = "[" + timestamp + "] " + message;
+		synchronized (logList) {
+			logList.add(entry);
+			logs.postValue(new ArrayList<>(logList));
+		}
+	}
+
 	public boolean isDiscoveryRunning() {
 		return running;
 	}
@@ -147,14 +180,19 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			status.setValue(app.getString(R.string.ajn_discover_ble_unsupported));
 			return;
 		}
-		running = true;
+		final long generation;
+		synchronized (sessionLock) {
+			if (running) return;
+			running = true;
+			generation = ++sessionGeneration;
+			mainHandler.removeCallbacks(stopSession);
+			mainHandler.postDelayed(stopSession, SESSION_DURATION_MS);
+		}
 		synchronized (membersLock) {
 			discoveredMembers.clear();
 		}
 		members.setValue(Collections.emptyList());
-		status.setValue(app.getString(R.string.ajn_discover_active));
-		mainHandler.removeCallbacks(stopSession);
-		mainHandler.postDelayed(stopSession, SESSION_DURATION_MS);
+		status.setValue(app.getString(R.string.ajn_discover_starting));
 
 		ioExecutor.execute(() -> {
 			try {
@@ -162,32 +200,59 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				byte[] keyBytes = crypto.hash(TOKEN_KEY_LABEL,
 						localAuthor.getPrivateKey().getEncoded());
 				SecretKey tokenKey = new SecretKey(keyBytes);
-				if (!running) return;
-				discoveryEngine.startAdvertising(
-						tokenGenerator.generateCurrentToken(tokenKey));
-				discoveryEngine.startScanning(
+				startIncomingListener(generation);
+				synchronized (sessionLock) {
+					if (!isCurrentSession(generation)) return;
+					discoveryEngine.startAdvertising(
+							tokenGenerator.generateCurrentToken(tokenKey),
+							new AJN_BrambleBLEDiscoveryEngine.AdvertisingResult() {
+								@Override
+								public void onStarted() {
+									if (isCurrentSession(generation)) {
+										log("Advertising BLE avviato");
+										postStatus(app.getString(R.string.ajn_discover_active));
+									}
+								}
+
+								@Override
+								public void onFailed(int errorCode) {
+									log("Avvio advertising BLE fallito: " + errorCode);
+									stopDiscoveryIfCurrent(generation, app.getString(
+											R.string.ajn_discover_scan_error, errorCode));
+								}
+							});
+					if (!isCurrentSession(generation)) return;
+					discoveryEngine.startScanning(
 						new AJN_BrambleBLEDiscoveryEngine.DiscoveryCallback() {
 							@Override
 							public void onDiscoveredDevice(BluetoothDevice device,
 									byte[] ephemeralToken) {
-								addDiscoveredDevice(device, ephemeralToken);
+								if (isCurrentSession(generation))
+									addDiscoveredDevice(device, ephemeralToken);
 							}
 
 							@Override
 							public void onDiscoveryError(int errorCode) {
-								postStatus(app.getString(R.string.ajn_discover_scan_error,
-										errorCode));
+								if (isCurrentSession(generation)) {
+									log("Scansione BLE fallita: " + errorCode);
+									stopDiscoveryIfCurrent(generation,
+											app.getString(R.string.ajn_discover_scan_error, errorCode));
+								}
 							}
 						});
-				startIncomingListener(adapter);
+					if (isCurrentSession(generation)) log("Scansione BLE richiesta");
+				}
 			} catch (DbException e) {
-				stopDiscovery(app.getString(R.string.ajn_discover_identity_error));
+				stopDiscoveryIfCurrent(generation,
+						app.getString(R.string.ajn_discover_identity_error));
 			} catch (IOException e) {
-				stopDiscovery(app.getString(R.string.ajn_discover_server_error));
+				log("Errore servizio GATT: " + e.getMessage());
+				stopDiscoveryIfCurrent(generation,
+						app.getString(R.string.ajn_discover_server_error));
 			} catch (RuntimeException e) {
-				stopDiscovery(app.getString(R.string.ajn_discover_server_error));
-				postStatus(app.getString(R.string.ajn_discover_runtime_error,
-						e.getMessage()));
+				log("Errore discovery: " + e.getMessage());
+				stopDiscoveryIfCurrent(generation,
+						app.getString(R.string.ajn_discover_runtime_error, e.getMessage()));
 			}
 		});
 	}
@@ -197,31 +262,33 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	}
 
 	private void stopDiscovery(String finalStatus) {
-		running = false;
-		mainHandler.removeCallbacks(stopSession);
-		discoveryEngine.stop();
-		BluetoothServerSocket server = serverSocket;
-		serverSocket = null;
-		if (server != null) {
-			try {
-				server.close();
-			} catch (IOException e) {
-				postStatus(app.getString(R.string.ajn_discover_stop_error));
-			}
+		stopDiscovery(finalStatus, null);
+	}
+
+	private void stopDiscovery(String finalStatus, @Nullable Long expectedGeneration) {
+		AJN_GattTransport.Server server;
+		Session session;
+		PendingDecision decision;
+		synchronized (sessionLock) {
+			if (expectedGeneration != null && (!running ||
+					sessionGeneration != expectedGeneration)) return;
+			running = false;
+			sessionGeneration++;
+			mainHandler.removeCallbacks(stopSession);
+			server = gattServer;
+			gattServer = null;
+			session = activeSession;
+			activeSession = null;
+			decision = pendingDecision;
+			pendingDecision = null;
+			connectionBusy.set(false);
+			discoveryEngine.stop();
 		}
-		BluetoothSocket socket = activeSocket;
-		activeSocket = null;
-		if (socket != null) {
-			try {
-				socket.close();
-			} catch (IOException e) {
-				postStatus(app.getString(R.string.ajn_discover_socket_close_error));
-			}
-		}
-		PendingDecision decision = pendingDecision;
-		pendingDecision = null;
+		if (session != null) session.close();
+		if (server != null) server.close();
 		if (decision != null) decision.latch.countDown();
 		incomingRequest.postValue(null);
+		isLoading.postValue(false);
 		postStatus(finalStatus);
 	}
 
@@ -231,14 +298,21 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			status.setValue(app.getString(R.string.ajn_discover_start_before_request));
 			return;
 		}
-		ioExecutor.execute(() -> connectAndRequest(member));
+		long generation;
+		synchronized (sessionLock) {
+			generation = sessionGeneration;
+		}
+		ioExecutor.execute(() -> connectAndRequest(member, generation));
 	}
 
-	public void respondToIncomingRequest(boolean accepted) {
-		PendingDecision decision = pendingDecision;
-		if (decision == null) return;
-		decision.accepted = accepted;
-		decision.latch.countDown();
+	public void respondToIncomingRequest(@Nullable String requestId, boolean accepted) {
+		synchronized (sessionLock) {
+			PendingDecision decision = pendingDecision;
+			if (decision == null || !decision.id.equals(requestId) || decision.decided) return;
+			decision.decided = true;
+			decision.accepted = accepted;
+			decision.latch.countDown();
+		}
 	}
 
 	private void addDiscoveredDevice(BluetoothDevice device, byte[] token) {
@@ -266,163 +340,211 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	}
 
 	@RequiresPermission(BLUETOOTH_CONNECT)
-	private void startIncomingListener(BluetoothAdapter adapter) throws IOException {
-		if (!running || !hasConnectPermission()) return;
-		BluetoothServerSocket server =
-				adapter.listenUsingInsecureRfcommWithServiceRecord(
-						"AJN Discovery", AJN_SERVICE_UUID);
-		serverSocket = server;
-		if (!running) {
-			serverSocket = null;
-			try {
+	private void startIncomingListener(long generation) throws IOException {
+		AJN_GattTransport.Server server = new AJN_GattTransport.Server(app, session -> {
+			synchronized (sessionLock) {
+				if (!isCurrentSession(generation) ||
+						!connectionBusy.compareAndSet(false, true)) {
+					session.close();
+					return;
+				}
+				activeSession = session;
+				isLoading.postValue(true);
+			}
+			ioExecutor.execute(() -> handleIncomingConnection(session, generation));
+		});
+		synchronized (sessionLock) {
+			if (!isCurrentSession(generation)) {
 				server.close();
-			} catch (IOException e) {
-				postStatus(app.getString(R.string.ajn_discover_stop_error));
+				return;
 			}
-			return;
+			gattServer = server;
 		}
-		new Thread(() -> {
-			while (running) {
-				BluetoothSocket socket;
-				try {
-					socket = server.accept();
-				} catch (IOException e) {
-					if (running) postStatus(app.getString(
-							R.string.ajn_discover_incoming_error));
-					return;
-				}
-				if (!running) {
-					closeSocket(socket);
-					return;
-				}
-				if (!connectionBusy.compareAndSet(false, true)) {
-					closeSocket(socket);
-					continue;
-				}
-				activeSocket = socket;
-				try {
-					handleIncomingConnection(socket);
-				} finally {
-					activeSocket = null;
-					connectionBusy.set(false);
-				}
-			}
-		}, "AjnDiscoveryListener").start();
+		server.start();
+		log("Servizio GATT AJN registrato");
 	}
 
-	private void handleIncomingConnection(BluetoothSocket socket) {
-		AJN_DiscoveryProtocolHandler protocol =
-				new AJN_DiscoveryProtocolHandler(crypto, roleProofManager);
+	private void handleIncomingConnection(Session session, long generation) {
+		log("Connessione GATT in ingresso");
+		AJN_DiscoveryProtocolHandler protocol = null;
+		PendingDecision decision = null;
+		boolean completed = false;
 		try {
+			protocol = new AJN_DiscoveryProtocolHandler(crypto, roleProofManager);
 			LocalAuthor localAuthor = identityManager.getLocalAuthor();
 			AJN_Role localRole = scoreManager.getAjnAuthor(localAuthor).getRole();
-			if (!protocol.performHandshake(socket.getInputStream(),
-					socket.getOutputStream(), false)) return;
-			if (!protocol.exchangeAndVerifyRoleProof(socket.getInputStream(),
-					socket.getOutputStream(), localRole, localAuthorKeyPair(localAuthor),
-					new ProtocolCallbacks(socket.getRemoteDevice()))) return;
+			RequestListener listener = new RequestListener(session.getDevice(), generation);
+			log("[FASE 3] Esecuzione Handshake ricevente...");
+			if (!protocol.performHandshake(session.getInputStream(),
+					session.getOutputStream(), false)) {
+				log("[FASE 3] Handshake ricevente fallito");
+				return;
+			}
+			log("[FASE 3] Handshake completato. [FASE 4] Scambio e verifica prova AJN...");
+			if (!protocol.exchangeAndVerifyRoleProof(session.getInputStream(),
+					session.getOutputStream(), localRole, localAuthorKeyPair(localAuthor),
+					listener)) {
+				log("[FASE 4] Verifica prova di ruolo AJN fallita");
+				return;
+			}
+			log("[FASE 4] Firma valida; ruolo autodichiarato. In attesa di richiesta...");
 
-			RequestListener listener =
-					new RequestListener(socket.getRemoteDevice());
-			protocol.receiveContactRequest(socket.getInputStream(), listener);
-			PendingDecision decision = listener.decision;
-			pendingDecision = decision;
+			decision = listener.decision;
+			synchronized (sessionLock) {
+				if (!isCurrentSession(generation)) return;
+				pendingDecision = decision;
+			}
+			protocol.receiveContactRequest(session.getInputStream(), listener);
 			postStatus(app.getString(R.string.ajn_discover_request_pending));
+			log("[FASE 5] Richiesta di contatto ricevuta; mostrata finestra di dialogo all'utente");
 			if (!decision.latch.await(INCOMING_REQUEST_TIMEOUT_MS,
 					TimeUnit.MILLISECONDS)) {
 				postStatus(app.getString(R.string.ajn_discover_request_timeout));
+				log("[FASE 5] Timeout in attesa della decisione dell'utente");
 				return;
 			}
-			if (!running) return;
-			protocol.sendContactResponse(socket.getOutputStream(), decision.accepted);
-			incomingRequest.postValue(null);
-			pendingDecision = null;
-			if (decision.accepted) performContactExchange(protocol, socket);
-			else postStatus(app.getString(R.string.ajn_discover_rejected));
+			if (!isCurrentSession(generation)) return;
+			log("[FASE 5] Risposta utente: " + (decision.accepted ? "ACCETTATA" : "RIFIUTATA"));
+			protocol.sendContactResponse(session.getOutputStream(), decision.accepted);
+			synchronized (sessionLock) {
+				if (pendingDecision == decision) {
+					incomingRequest.postValue(null);
+					pendingDecision = null;
+				}
+			}
+			if (decision.accepted) {
+				log("[FASE 6] Avvio Contact Exchange Briar...");
+				completed = performContactExchange(protocol, session, generation);
+			} else {
+				postStatus(app.getString(R.string.ajn_discover_rejected));
+				completed = true;
+			}
 		} catch (DbException e) {
-			postStatus(app.getString(R.string.ajn_discover_identity_error));
+			log("Errore DB identita' locale: " + e.getMessage());
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_identity_error));
 		} catch (IOException e) {
-			if (running) postStatus(app.getString(
+			log("Errore IO connessione in ingresso: " + e.getMessage());
+			if (isCurrentSession(generation)) postStatus(app.getString(
 					R.string.ajn_discover_connection_interrupted));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			postStatus(app.getString(R.string.ajn_discover_connection_interrupted));
+			log("Thread interrotto durante l'attesa");
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_connection_interrupted));
 		} finally {
+			synchronized (sessionLock) {
+				if (pendingDecision == decision) {
+					pendingDecision = null;
+					incomingRequest.postValue(null);
+				}
+			}
 			try {
-				protocol.closeTextReader();
-				socket.close();
+				if (protocol != null) protocol.closeTextReader();
+				if (completed) session.finish();
 			} catch (IOException e) {
-				postStatus(app.getString(R.string.ajn_discover_protocol_close_error));
+				log("Chiusura GATT incompleta: " + e.getMessage());
+			} finally {
+				session.close();
+				releaseConnection(session, generation);
 			}
 		}
 	}
 
 	@RequiresPermission(BLUETOOTH_CONNECT)
-	private void connectAndRequest(DiscoveredMember member) {
-		if (!connectionBusy.compareAndSet(false, true)) {
-			postStatus(app.getString(R.string.ajn_discover_busy));
-			return;
+	private void connectAndRequest(DiscoveredMember member, long generation) {
+		AJN_GattTransport.Client session = new AJN_GattTransport.Client(app, member.getDevice());
+		synchronized (sessionLock) {
+			if (!isCurrentSession(generation)) {
+				session.close();
+				return;
+			}
+			if (!connectionBusy.compareAndSet(false, true)) {
+				session.close();
+				postStatus(app.getString(R.string.ajn_discover_busy));
+				log("Impossibile avviare connessione: sistema occupato");
+				return;
+			}
+			activeSession = session;
+			isLoading.postValue(true);
 		}
-		BluetoothSocket socket = null;
-		AJN_DiscoveryProtocolHandler protocol =
-				new AJN_DiscoveryProtocolHandler(crypto, roleProofManager);
+		log("=== AVVIO RICHIESTA CONTATTO GATT ===");
+		AJN_DiscoveryProtocolHandler protocol = null;
+		boolean completed = false;
 		try {
+			protocol = new AJN_DiscoveryProtocolHandler(crypto, roleProofManager);
 			if (!hasConnectPermission())
 				throw new IOException(app.getString(
 						R.string.ajn_discover_connect_permission));
-			socket = member.getDevice()
-					.createInsecureRfcommSocketToServiceRecord(AJN_SERVICE_UUID);
-			activeSocket = socket;
-			socket.connect();
+			session.connect();
+			log("Connessione GATT pronta");
 			LocalAuthor localAuthor = identityManager.getLocalAuthor();
 			AJN_Role localRole = scoreManager.getAjnAuthor(localAuthor).getRole();
-			if (!protocol.performHandshake(socket.getInputStream(),
-					socket.getOutputStream(), true)) {
+			log("[FASE 3] Esecuzione Handshake iniziatore...");
+			if (!protocol.performHandshake(session.getInputStream(),
+					session.getOutputStream(), true)) {
 				throw new IOException(app.getString(
 						R.string.ajn_discover_handshake_failed));
 			}
-			if (!protocol.exchangeAndVerifyRoleProof(socket.getInputStream(),
-					socket.getOutputStream(), localRole, localAuthorKeyPair(localAuthor),
-					new ProtocolCallbacks(member.getDevice()))) {
+			log("[FASE 3] Handshake completato. [FASE 4] Scambio prova di ruolo...");
+			if (!protocol.exchangeAndVerifyRoleProof(session.getInputStream(),
+					session.getOutputStream(), localRole, localAuthorKeyPair(localAuthor),
+					new ProtocolCallbacks(member.getDevice(), generation))) {
 				throw new IOException(app.getString(R.string.ajn_discover_proof_failed));
 			}
-			protocol.sendContactRequest(socket.getOutputStream(), localAuthor.getName(),
+			log("[FASE 4] Firma valida; ruolo autodichiarato. [FASE 5] Invio richiesta...");
+			protocol.sendContactRequest(session.getOutputStream(), localAuthor.getName(),
 					app.getString(R.string.ajn_discover_request_message));
 			postStatus(app.getString(R.string.ajn_discover_waiting_response));
-			if (protocol.receiveContactResponse(socket.getInputStream(),
-					new ProtocolCallbacks(member.getDevice()))) {
-				performContactExchange(protocol, socket);
+			log("[FASE 5] In attesa della risposta dal destinatario...");
+			if (protocol.receiveContactResponse(session.getInputStream(),
+					new ProtocolCallbacks(member.getDevice(), generation))) {
+				log("[FASE 5] Richiesta ACCETTATA dal destinatario! [FASE 6] Avvio scambio contatti Briar...");
+				completed = performContactExchange(protocol, session, generation);
 			} else {
+				log("[FASE 5] Richiesta RIFIUTATA dal destinatario");
 				postStatus(app.getString(R.string.ajn_discover_rejected));
+				completed = true;
 			}
 		} catch (DbException e) {
-			postStatus(app.getString(R.string.ajn_discover_identity_error));
+			log("Errore DB identita' locale: " + e.getMessage());
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_identity_error));
 		} catch (IOException e) {
-			postStatus(app.getString(R.string.ajn_discover_request_failed,
-					e.getMessage()));
+			log("ERRORE RICHIESTA CONTATTO: " + e.getMessage());
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_request_failed,
+						e.getMessage()));
 		} finally {
-			activeSocket = null;
-			connectionBusy.set(false);
 			try {
-				protocol.closeTextReader();
-				if (socket != null) socket.close();
+				if (protocol != null) protocol.closeTextReader();
+				if (completed) session.finish();
 			} catch (IOException e) {
-				postStatus(app.getString(R.string.ajn_discover_protocol_close_error));
+				log("Chiusura GATT incompleta: " + e.getMessage());
+			} finally {
+				session.close();
+				releaseConnection(session, generation);
 			}
 		}
 	}
 
-	private void performContactExchange(AJN_DiscoveryProtocolHandler protocol,
-			BluetoothSocket socket) {
+	private boolean performContactExchange(AJN_DiscoveryProtocolHandler protocol,
+			Session session, long generation) {
 		try {
 			Contact contact = keyAgreementBridge.performContactExchange(
-					socket.getInputStream(), socket.getOutputStream(),
+					session.getInputStream(), session.getOutputStream(),
 					protocol.getAgreementSession());
-			postStatus(app.getString(R.string.ajn_discover_contact_added,
-					contact.getAuthor().getName()));
+			log("[FASE 6] Scambio contatti completato");
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_contact_added,
+						contact.getAuthor().getName()));
+			return true;
 		} catch (IOException | DbException e) {
-			postStatus(app.getString(R.string.ajn_discover_exchange_failed,
-					e.getMessage()));
+			log("[FASE 6] Scambio contatti fallito: " + e.getMessage());
+			if (isCurrentSession(generation))
+				postStatus(app.getString(R.string.ajn_discover_exchange_failed,
+						e.getMessage()));
+			return false;
 		}
 	}
 
@@ -440,11 +562,23 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		status.postValue(message);
 	}
 
-	private void closeSocket(BluetoothSocket socket) {
-		try {
-			socket.close();
-		} catch (IOException e) {
-			postStatus(app.getString(R.string.ajn_discover_socket_error));
+	private boolean isCurrentSession(long generation) {
+		synchronized (sessionLock) {
+			return running && generation == sessionGeneration;
+		}
+	}
+
+	private void stopDiscoveryIfCurrent(long generation, String message) {
+		stopDiscovery(message, generation);
+	}
+
+	private void releaseConnection(Session session, long generation) {
+		synchronized (sessionLock) {
+			if (isCurrentSession(generation) && activeSession == session) {
+				activeSession = null;
+				connectionBusy.set(false);
+				isLoading.postValue(false);
+			}
 		}
 	}
 
@@ -482,18 +616,24 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	}
 
 	public static final class IncomingRequest {
+		private final String id;
 		@Nullable
 		private final AJN_Role role;
 		private final String alias;
 		private final String message;
 		private final boolean communityVerified;
 
-		private IncomingRequest(@Nullable AJN_Role role, String alias,
+		private IncomingRequest(String id, @Nullable AJN_Role role, String alias,
 				String message, boolean communityVerified) {
+			this.id = id;
 			this.role = role;
 			this.alias = alias;
 			this.message = message;
 			this.communityVerified = communityVerified;
+		}
+
+		public String getId() {
+			return id;
 		}
 
 		public String getAlias() {
@@ -517,24 +657,30 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	private final class RequestListener
 			implements AJN_DiscoveryProtocolHandler.ProtocolListener {
 		private final BluetoothDevice device;
+		private final long generation;
 		private final PendingDecision decision = new PendingDecision();
 		@Nullable
 		private AJN_Role role;
 
-		private RequestListener(BluetoothDevice device) {
+		private RequestListener(BluetoothDevice device, long generation) {
 			this.device = device;
+			this.generation = generation;
 		}
 
 		@Override
 		public void onRoleVerified(AJN_Role role, byte[] author, byte[] agreement,
 				RoleVerificationStatus verificationStatus) {
 			this.role = role;
-			updateMemberRole(device, role);
+			if (isCurrentSession(generation)) updateMemberRole(device, role);
 		}
 
 		@Override
 		public void onContactRequestReceived(String alias, String message) {
-			incomingRequest.postValue(new IncomingRequest(role, alias, message, false));
+			synchronized (sessionLock) {
+				if (pendingDecision == decision)
+					incomingRequest.postValue(
+							new IncomingRequest(decision.id, role, alias, message, false));
+			}
 		}
 
 		@Override
@@ -542,24 +688,28 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 
 		@Override
 		public void onError(String message) {
-			postStatus(message);
+			if (isCurrentSession(generation)) postStatus(message);
 		}
 	}
 
 	private final class ProtocolCallbacks
 			implements AJN_DiscoveryProtocolHandler.ProtocolListener {
 		private final BluetoothDevice device;
+		private final long generation;
 
-		private ProtocolCallbacks(BluetoothDevice device) {
+		private ProtocolCallbacks(BluetoothDevice device, long generation) {
 			this.device = device;
+			this.generation = generation;
 		}
 
 		@Override
 		public void onRoleVerified(AJN_Role role, byte[] author, byte[] agreement,
 				RoleVerificationStatus verificationStatus) {
-			updateMemberRole(device, role);
-			postStatus(app.getString(R.string.ajn_discover_role_status,
-					role.name()));
+			if (isCurrentSession(generation)) {
+				updateMemberRole(device, role);
+				postStatus(app.getString(R.string.ajn_discover_role_status,
+						role.name()));
+			}
 		}
 
 		@Override
@@ -570,13 +720,16 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 
 		@Override
 		public void onError(String message) {
-			postStatus(message);
+			if (isCurrentSession(generation)) postStatus(message);
 		}
 	}
 
 	private static final class PendingDecision {
+		private final String id = UUID.randomUUID().toString();
 		private final CountDownLatch latch = new CountDownLatch(1);
 		private volatile boolean accepted;
+		private boolean decided;
+
 	}
 
 }

@@ -15,4 +15,6 @@
 -keep class junit.** { *; }
 -dontwarn junit.**
 
+-dontwarn org.jmock.**
+
 -dontwarn org.briarproject.briar.android.**

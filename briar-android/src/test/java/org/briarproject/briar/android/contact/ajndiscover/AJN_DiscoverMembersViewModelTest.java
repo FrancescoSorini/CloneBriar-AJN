@@ -177,8 +177,8 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 		context.checking(new Expectations() {{
 			oneOf(app).getString(R.string.ajn_discover_idle);
 			will(returnValue("Idle"));
-			oneOf(app).getString(R.string.ajn_discover_active);
-			will(returnValue("Active"));
+			oneOf(app).getString(R.string.ajn_discover_starting);
+			will(returnValue("Starting"));
 			oneOf(app).getString(R.string.ajn_discover_session_ended);
 			will(returnValue("Session ended"));
 			oneOf(discoveryEngine).stop();
@@ -189,7 +189,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 			AJN_DiscoverMembersViewModel viewModel = createViewModel(command -> { });
 			viewModel.startDiscovery();
 			assertTrue(viewModel.isDiscoveryRunning());
-			assertEquals("Active", getOrAwaitValue(viewModel.getStatus()));
+			assertEquals("Starting", getOrAwaitValue(viewModel.getStatus()));
 
 			shadowOf(getMainLooper()).idleFor(299_999, TimeUnit.MILLISECONDS);
 			assertTrue(viewModel.isDiscoveryRunning());

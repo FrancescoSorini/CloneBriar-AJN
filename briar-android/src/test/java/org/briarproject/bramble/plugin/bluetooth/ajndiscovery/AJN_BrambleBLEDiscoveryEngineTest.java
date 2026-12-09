@@ -78,7 +78,7 @@ public class AJN_BrambleBLEDiscoveryEngineTest {
 				settings.getValue().getTxPowerLevel());
 		assertEquals(true, settings.getValue().isConnectable());
 		assertEquals(AJN_PARCEL_UUID, data.getValue().getServiceUuids().get(0));
-		assertArrayEquals(new byte[] {1, 1, 2, 3, 4, 5, 6, 7},
+		assertArrayEquals(new byte[] {2, 1, 2, 3, 4, 5, 6, 7},
 				data.getValue().getServiceData().get(AJN_PARCEL_UUID));
 		assertFalse(data.getValue().getIncludeDeviceName());
 	}
@@ -93,7 +93,7 @@ public class AJN_BrambleBLEDiscoveryEngineTest {
 		when(result.getScanRecord()).thenReturn(record);
 		when(result.getDevice()).thenReturn(device);
 		when(record.getServiceData(AJN_PARCEL_UUID))
-				.thenReturn(new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+				.thenReturn(new byte[] {2, 2, 3, 4, 5, 6, 7, 8});
 		scan.onScanResult(0, result);
 		verify(callback).onDiscoveredDevice(eq(device),
 				eq(new byte[] {2, 3, 4, 5, 6, 7, 8}));
@@ -108,7 +108,7 @@ public class AJN_BrambleBLEDiscoveryEngineTest {
 		ScanRecord record = mock(ScanRecord.class);
 		when(result.getScanRecord()).thenReturn(record);
 		when(record.getServiceData(AJN_PARCEL_UUID)).thenReturn(null,
-				new byte[] {1, 2}, new byte[] {2, 1, 2, 3, 4, 5, 6, 7});
+				new byte[] {2, 2}, new byte[] {1, 1, 2, 3, 4, 5, 6, 7});
 		scan.onScanResult(0, result);
 		scan.onScanResult(0, result);
 		scan.onScanResult(0, result);
@@ -121,6 +121,19 @@ public class AJN_BrambleBLEDiscoveryEngineTest {
 		ScanCallback scan = startScan();
 		scan.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR);
 		verify(callback).onDiscoveryError(ScanCallback.SCAN_FAILED_INTERNAL_ERROR);
+	}
+
+	@Test
+	public void testAdvertisingResultIsReported() {
+		AJN_BrambleBLEDiscoveryEngine.AdvertisingResult result =
+				mock(AJN_BrambleBLEDiscoveryEngine.AdvertisingResult.class);
+		engine.startAdvertising(new byte[7], result);
+		ArgumentCaptor<AdvertiseCallback> advertising =
+				ArgumentCaptor.forClass(AdvertiseCallback.class);
+		verify(advertiser).startAdvertising(any(), any(), advertising.capture());
+		advertising.getValue().onStartFailure(
+				AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR);
+		verify(result).onFailed(AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR);
 	}
 
 	// Verifica che stop interrompa entrambe le operazioni una sola volta.
@@ -169,7 +182,7 @@ public class AJN_BrambleBLEDiscoveryEngineTest {
 		engine.startScanning(callback);
 		engine.stop();
 		verify(callback, never()).onDiscoveredDevice(any(), any());
-		verify(callback, never()).onDiscoveryError(anyInt());
+		verify(callback).onDiscoveryError(ScanCallback.SCAN_FAILED_INTERNAL_ERROR);
 	}
 
 	private ScanCallback startScan() {

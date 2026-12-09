@@ -267,7 +267,8 @@
 	<string name="add_contact_nearby_title">Add contact nearby</string>
 	<string name="add_contact_remotely_title">Add contact at a distance</string>
 	<string name="ajn_discover_title">Find AJN members</string>
-	<string name="ajn_discover_intro">Make Briar visible for 5 minutes and find nearby AJN devices. Roles are self-declared and not verified by the community.</string>
+	<string name="ajn_discover_intro">Experimental: make Briar visible for 5 minutes and find nearby AJN devices. Identities and roles are not community-verified, and the request is not protected against interception.</string>
+	<string name="ajn_discover_starting">Starting experimental AJN discovery…</string>
 	<string name="ajn_discover_start">Start discovery</string>
 	<string name="ajn_discover_stop">Stop discovery</string>
 	<string name="ajn_discover_members">Nearby members</string>
@@ -308,6 +309,11 @@
 	<string name="ajn_discover_rejected">Contact request was rejected</string>
 	<string name="ajn_discover_protocol_close_error">Could not close the AJN connection</string>
 	<string name="ajn_discover_socket_error">Could not close the Bluetooth socket</string>
+	<string name="ajn_discover_connecting">Connecting (experimental)…</string>
+	<string name="ajn_discover_show_logs">Show Logs</string>
+	<string name="ajn_discover_copy_logs">Copy Logs</string>
+	<string name="ajn_discover_logs_title">Detailed AJN Log Register</string>
+	<string name="ajn_discover_logs_copied">Logs copied to clipboard</string>
 	<string name="ajn_contact_request_title">AJN contact request</string>
 	<string name="ajn_contact_request_body">%1$s\n\n%2$s wants to add you as a contact.\n\n%3$s</string>
 	<string name="ajn_contact_request_accept">Accept</string>

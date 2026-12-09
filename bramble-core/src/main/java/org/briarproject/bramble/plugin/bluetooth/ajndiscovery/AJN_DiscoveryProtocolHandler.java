@@ -329,7 +329,7 @@ public class AJN_DiscoveryProtocolHandler {
 		writer.write("CONTACT_REQUEST:" + alias + ":" + message + "\n");
 		writer.flush();
 		this.currentState = State.REQUEST_PENDING;
-		LOG.info("[FASE 5] Inviata richiesta di contatto a " + alias);
+		LOG.info("[FASE 5] Inviata richiesta di contatto");
 	}
 
 	/**

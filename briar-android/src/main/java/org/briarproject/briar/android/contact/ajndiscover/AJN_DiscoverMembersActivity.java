@@ -1,6 +1,10 @@
 package org.briarproject.briar.android.contact.ajndiscover;
 
 import android.Manifest;
+import android.app.ProgressDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.MenuItem;
@@ -9,6 +13,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.briarproject.briar.R;
 import org.briarproject.briar.android.activity.ActivityComponent;
@@ -26,6 +31,7 @@ import javax.inject.Inject;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresPermission;
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -49,6 +55,8 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private TextView statusView;
 	private LinearLayout membersContainer;
 	private boolean showingRequest;
+	@Nullable
+	private ProgressDialog loadingDialog;
 
 	private final ActivityResultLauncher<String[]> permissionLauncher =
 			registerForActivityResult(new RequestMultiplePermissions(),
@@ -69,12 +77,20 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		viewModel.getStatus().observe(this, this::showStatus);
 		viewModel.getMembers().observe(this, this::showMembers);
 		viewModel.getIncomingRequest().observe(this, this::showIncomingRequest);
+		viewModel.getIsLoading().observe(this, this::showLoading);
 		getSupportFragmentManager().setFragmentResultListener(REQUEST_RESULT,
 				this, (requestKey, result) -> {
 					showingRequest = false;
 					viewModel.respondToIncomingRequest(
+							result.getString(AJN_ContactRequestDialogFragment.REQUEST_ID),
 							result.getBoolean(AJN_ContactRequestDialogFragment.ACCEPTED));
 				});
+	}
+
+	@Override
+	protected void onPostResume() {
+		super.onPostResume();
+		showIncomingRequest(viewModel.getIncomingRequest().getValue());
 	}
 
 	@Override
@@ -116,6 +132,11 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		discoveryButton.setOnClickListener(v -> requestPermissionsAndStart());
 		content.addView(discoveryButton, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
 
+		Button logButton = new Button(this);
+		logButton.setText(R.string.ajn_discover_show_logs);
+		logButton.setOnClickListener(v -> showLogDialog());
+		content.addView(logButton, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
+
 		statusView = new TextView(this);
 		statusView.setPadding(0, padding, 0, padding);
 		content.addView(statusView, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
@@ -154,6 +175,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		}
 	}
 
+	@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
 	private void onPermissionsResult(Map<String, Boolean> result) {
 		boolean granted = true;
 		for (Boolean value : result.values()) granted &= Boolean.TRUE.equals(value);
@@ -186,6 +208,62 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		});
 	}
 
+	private void showLoading(@Nullable Boolean loading) {
+		if (Boolean.TRUE.equals(loading)) {
+			if (loadingDialog == null) {
+				loadingDialog = new ProgressDialog(this);
+				loadingDialog.setMessage(getString(R.string.ajn_discover_connecting));
+				loadingDialog.setCancelable(false);
+			}
+			if (!loadingDialog.isShowing() && !isFinishing()) {
+				loadingDialog.show();
+			}
+		} else {
+			if (loadingDialog != null && loadingDialog.isShowing()) {
+				loadingDialog.dismiss();
+			}
+		}
+	}
+
+	private void showLogDialog() {
+		List<String> logs = viewModel.getLogs().getValue();
+		StringBuilder logText = new StringBuilder();
+		if (logs != null && !logs.isEmpty()) {
+			for (String line : logs) {
+				logText.append(line).append("\n");
+			}
+		} else {
+			logText.append("Nessun log registrato per questa sessione.");
+		}
+
+		ScrollView scrollView = new ScrollView(this);
+		TextView tv = new TextView(this);
+		int padding = (int) (12 * getResources().getDisplayMetrics().density);
+		tv.setPadding(padding, padding, padding, padding);
+		tv.setText(logText.toString());
+		tv.setTextSize(11);
+		tv.setTypeface(Typeface.MONOSPACE);
+		scrollView.addView(tv);
+
+		new androidx.appcompat.app.AlertDialog.Builder(this)
+				.setTitle(R.string.ajn_discover_logs_title)
+				.setView(scrollView)
+				.setPositiveButton(android.R.string.ok, null)
+				.setNeutralButton(R.string.ajn_discover_copy_logs, (dialog, which) -> {
+					ClipboardManager clipboard =
+							(ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+					if (clipboard != null) {
+						ClipData clip = ClipData.newPlainText("AJN Logs", logText.toString());
+						clipboard.setPrimaryClip(clip);
+						Toast.makeText(this, R.string.ajn_discover_logs_copied,
+								Toast.LENGTH_SHORT).show();
+					}
+				})
+				.setNegativeButton("Pulisci Log", (dialog, which) -> viewModel.clearLogs())
+				.show();
+	}
+
+	@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
 	private void showMembers(@Nullable List<DiscoveredMember> members) {
 		this.membersContainer.removeAllViews();
 		if (members == null || members.isEmpty()) {
@@ -215,11 +293,26 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	}
 
 	private void showIncomingRequest(@Nullable IncomingRequest request) {
-		if (request == null || showingRequest ||
-				getSupportFragmentManager().isStateSaved()) return;
+		if (getSupportFragmentManager().isStateSaved()) return;
+		AJN_ContactRequestDialogFragment existing =
+				(AJN_ContactRequestDialogFragment) getSupportFragmentManager()
+						.findFragmentByTag(AJN_ContactRequestDialogFragment.TAG);
+		if (request == null) {
+			if (existing != null) existing.dismiss();
+			showingRequest = false;
+			return;
+		}
+		if (existing != null) {
+			String existingId = existing.requireArguments()
+					.getString(AJN_ContactRequestDialogFragment.REQUEST_ID);
+			if (request.getId().equals(existingId)) return;
+			existing.dismiss();
+			showingRequest = false;
+		}
+		if (showingRequest) return;
 		showingRequest = true;
 		AJN_ContactRequestDialogFragment.newInstance(
-				request.getAlias(), request.getMessage(), request.getRole())
+				request.getId(), request.getAlias(), request.getMessage(), request.getRole())
 				.show(getSupportFragmentManager(),
 						AJN_ContactRequestDialogFragment.TAG);
 	}

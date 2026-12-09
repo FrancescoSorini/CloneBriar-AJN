@@ -36,6 +36,7 @@ import static android.bluetooth.le.AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM;
 import static android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION.SDK_INT;
+import static java.util.logging.Level.WARNING;
 import static java.util.logging.Logger.getLogger;
 
 /**
@@ -55,7 +56,7 @@ public class AJN_BrambleBLEDiscoveryEngine {
 			UUID.fromString("4f616a6e-0000-1000-8000-00805f9b34fb");
 	public static final ParcelUuid AJN_PARCEL_UUID = new ParcelUuid(AJN_SERVICE_UUID);
 
-	public static final byte PROTOCOL_VERSION = 0x01;
+	public static final byte PROTOCOL_VERSION = 0x02;
 
 	private final Application app;
 	@Nullable
@@ -74,6 +75,11 @@ public class AJN_BrambleBLEDiscoveryEngine {
 	public interface DiscoveryCallback {
 		void onDiscoveredDevice(BluetoothDevice device, byte[] ephemeralToken);
 		void onDiscoveryError(int errorCode);
+	}
+
+	public interface AdvertisingResult {
+		void onStarted();
+		void onFailed(int errorCode);
 	}
 
 	@Inject
@@ -95,14 +101,21 @@ public class AJN_BrambleBLEDiscoveryEngine {
 	 * Avvia l'advertising BLE trasmettendo la versione del protocollo ed il token ephemeral.
 	 */
 	public synchronized void startAdvertising(byte[] ephemeralToken) {
+		startAdvertising(ephemeralToken, null);
+	}
+
+	public synchronized void startAdvertising(byte[] ephemeralToken,
+			@Nullable AdvertisingResult result) {
 		if (!hasBtAdvertisePermission() || bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) {
 			LOG.warning("Permessi mancanti o Bluetooth disattivato: impossibile avviare Advertising BLE");
+			if (result != null) result.onFailed(AdvertiseCallback.ADVERTISE_FAILED_INTERNAL_ERROR);
 			return;
 		}
 
 		advertiser = bluetoothAdapter.getBluetoothLeAdvertiser();
 		if (advertiser == null) {
 			LOG.warning("BluetoothLeAdvertiser non supportato su questo dispositivo");
+			if (result != null) result.onFailed(AdvertiseCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED);
 			return;
 		}
 
@@ -127,11 +140,13 @@ public class AJN_BrambleBLEDiscoveryEngine {
 			@Override
 			public void onStartSuccess(AdvertiseSettings settingsInEffect) {
 				LOG.info("BLE Advertising avviato con successo");
+				if (result != null) result.onStarted();
 			}
 
 			@Override
 			public void onStartFailure(int errorCode) {
 				LOG.warning("Fallimento avvio BLE Advertising, codice errore: " + errorCode);
+				if (result != null) result.onFailed(errorCode);
 			}
 		};
 
@@ -144,12 +159,14 @@ public class AJN_BrambleBLEDiscoveryEngine {
 	public synchronized void startScanning(DiscoveryCallback callback) {
 		if (!hasBtScanPermission() || bluetoothAdapter == null || !bluetoothAdapter.isEnabled()) {
 			LOG.warning("Permessi mancanti o Bluetooth disattivato: impossibile avviare Scan BLE");
+			callback.onDiscoveryError(ScanCallback.SCAN_FAILED_INTERNAL_ERROR);
 			return;
 		}
 
 		scanner = bluetoothAdapter.getBluetoothLeScanner();
 		if (scanner == null) {
 			LOG.warning("BluetoothLeScanner non disponibile");
+			callback.onDiscoveryError(ScanCallback.SCAN_FAILED_INTERNAL_ERROR);
 			return;
 		}
 
@@ -193,12 +210,22 @@ public class AJN_BrambleBLEDiscoveryEngine {
 	 */
 	public synchronized void stop() {
 		if (advertiser != null && advertiseCallback != null) {
-			advertiser.stopAdvertising(advertiseCallback);
-			advertiseCallback = null;
+			try {
+				advertiser.stopAdvertising(advertiseCallback);
+			} catch (SecurityException e) {
+				LOG.log(WARNING, "Cannot stop BLE advertising", e);
+			} finally {
+				advertiseCallback = null;
+			}
 		}
 		if (scanner != null && scanCallback != null) {
-			scanner.stopScan(scanCallback);
-			scanCallback = null;
+			try {
+				scanner.stopScan(scanCallback);
+			} catch (SecurityException e) {
+				LOG.log(WARNING, "Cannot stop BLE scan", e);
+			} finally {
+				scanCallback = null;
+			}
 		}
 		LOG.info("BrambleBleDiscoveryEngine arrestato");
 	}
