@@ -270,6 +270,10 @@
 	<string name="ajn_discover_intro">Experimental: make Briar visible for 5 minutes and find nearby AJN devices. Identities and roles are not community-verified, and the request is not protected against interception.</string>
 	<string name="ajn_discover_starting">Starting experimental AJN discovery…</string>
 	<string name="ajn_discover_start">Start discovery</string>
+	<string name="ajn_discover_use_wifi">Use Wi-Fi Direct instead of Bluetooth</string>
+	<string name="ajn_discover_wifi_off">Wi-Fi Direct is unavailable or Wi-Fi is turned off</string>
+	<string name="ajn_discover_wifi_group_busy">A Wi-Fi Direct group is already active. Close it before starting discovery.</string>
+	<string name="ajn_discover_wifi_error">Wi-Fi Direct error: %1$s</string>
 	<string name="ajn_discover_stop">Stop discovery</string>
 	<string name="ajn_discover_members">Nearby members</string>
 	<string name="ajn_discover_no_members">No AJN devices found</string>
@@ -278,7 +282,7 @@
 	<string name="ajn_discover_role_not_declared">No role declared</string>
 	<string name="ajn_discover_role_declared">Self-declared role: %1$s (not community-verified)</string>
 	<string name="ajn_discover_request">Request</string>
-	<string name="ajn_discover_permission_denied">Bluetooth or location permission denied</string>
+	<string name="ajn_discover_permission_denied">Required discovery permission denied</string>
 	<string name="ajn_discover_idle">Discovery is not active</string>
 	<string name="ajn_discover_active">AJN discovery active for 5 minutes</string>
 	<string name="ajn_discover_bluetooth_off">Bluetooth is unavailable or turned off</string>

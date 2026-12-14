@@ -12,6 +12,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,6 +47,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 
 	private static final String REQUEST_RESULT =
 			"ajn_contact_request_result";
+	private static final String WIFI_MODE = "ajn_wifi_mode";
 
 	@Inject
 	ViewModelProvider.Factory viewModelFactory;
@@ -54,6 +56,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private Button discoveryButton;
 	private TextView statusView;
 	private LinearLayout membersContainer;
+	private Switch wifiDirectSwitch;
 	private boolean showingRequest;
 	@Nullable
 	private ProgressDialog loadingDialog;
@@ -74,6 +77,8 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		super.onCreate(savedInstanceState);
 		setTitle(R.string.ajn_discover_title);
 		setContentView(createContent());
+		if (savedInstanceState != null && !viewModel.isDiscoveryRunning())
+			wifiDirectSwitch.setChecked(savedInstanceState.getBoolean(WIFI_MODE));
 		viewModel.getStatus().observe(this, this::showStatus);
 		viewModel.getMembers().observe(this, this::showMembers);
 		viewModel.getIncomingRequest().observe(this, this::showIncomingRequest);
@@ -85,6 +90,12 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 							result.getString(AJN_ContactRequestDialogFragment.REQUEST_ID),
 							result.getBoolean(AJN_ContactRequestDialogFragment.ACCEPTED));
 				});
+	}
+
+	@Override
+	protected void onSaveInstanceState(Bundle outState) {
+		outState.putBoolean(WIFI_MODE, wifiDirectSwitch.isChecked());
+		super.onSaveInstanceState(outState);
 	}
 
 	@Override
@@ -127,6 +138,12 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		explanation.setText(R.string.ajn_discover_intro);
 		content.addView(explanation, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
 
+		wifiDirectSwitch = new Switch(this);
+		wifiDirectSwitch.setText(R.string.ajn_discover_use_wifi);
+		wifiDirectSwitch.setChecked(viewModel.isWifiMode());
+		content.addView(wifiDirectSwitch,
+				new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
+
 		discoveryButton = new Button(this);
 		discoveryButton.setText(R.string.ajn_discover_start);
 		discoveryButton.setOnClickListener(v -> requestPermissionsAndStart());
@@ -158,6 +175,20 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	}
 
 	private void requestPermissionsAndStart() {
+		if (wifiDirectSwitch.isChecked()) {
+			if (Build.VERSION.SDK_INT >= 33) {
+				permissionLauncher.launch(new String[] {
+						Manifest.permission.NEARBY_WIFI_DEVICES
+				});
+			} else if (Build.VERSION.SDK_INT >= 23) {
+				permissionLauncher.launch(new String[] {
+						Manifest.permission.ACCESS_FINE_LOCATION
+				});
+			} else {
+				viewModel.startWifiDiscovery();
+			}
+			return;
+		}
 		if (Build.VERSION.SDK_INT >= 31) {
 			permissionLauncher.launch(new String[] {
 					Manifest.permission.BLUETOOTH_SCAN,
@@ -179,11 +210,22 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private void onPermissionsResult(Map<String, Boolean> result) {
 		boolean granted = true;
 		for (Boolean value : result.values()) granted &= Boolean.TRUE.equals(value);
-		if (granted && hasAllRequiredPermissions()) viewModel.startDiscovery();
+		if (granted && hasAllRequiredPermissions()) {
+			if (wifiDirectSwitch.isChecked()) viewModel.startWifiDiscovery();
+			else viewModel.startDiscovery();
+		}
 		else showStatus(getString(R.string.ajn_discover_permission_denied));
 	}
 
 	private boolean hasAllRequiredPermissions() {
+		if (wifiDirectSwitch.isChecked()) {
+			if (Build.VERSION.SDK_INT >= 33)
+				return checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+						== PERMISSION_GRANTED;
+			return Build.VERSION.SDK_INT < 23
+					|| checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+					== PERMISSION_GRANTED;
+		}
 		if (Build.VERSION.SDK_INT >= 31) {
 			return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
 					== PERMISSION_GRANTED
@@ -200,6 +242,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private void showStatus(String status) {
 		statusView.setText(status);
 		boolean active = viewModel.isDiscoveryRunning();
+		wifiDirectSwitch.setEnabled(!active);
 		discoveryButton.setText(active ? R.string.ajn_discover_stop
 				: R.string.ajn_discover_start);
 		discoveryButton.setOnClickListener(v -> {

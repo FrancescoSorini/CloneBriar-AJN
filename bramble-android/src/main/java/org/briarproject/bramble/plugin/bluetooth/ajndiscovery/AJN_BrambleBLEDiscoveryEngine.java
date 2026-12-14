@@ -32,6 +32,9 @@ import javax.inject.Singleton;
 import static android.Manifest.permission.BLUETOOTH_ADVERTISE;
 import static android.Manifest.permission.BLUETOOTH_SCAN;
 import static android.bluetooth.le.AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY;
+import org.briarproject.bramble.plugin.ajndiscovery.AJN_UserDiscoveryEngine;
+import org.briarproject.bramble.plugin.ajndiscovery.DiscoveredPeer;
+
 import static android.bluetooth.le.AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM;
 import static android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -47,7 +50,7 @@ import static java.util.logging.Logger.getLogger;
 @MethodsNotNullByDefault
 @ParametersNotNullByDefault
 @SuppressLint("MissingPermission")
-public class AJN_BrambleBLEDiscoveryEngine {
+public class AJN_BrambleBLEDiscoveryEngine implements AJN_UserDiscoveryEngine {
 
 	private static final Logger LOG = getLogger(AJN_BrambleBLEDiscoveryEngine.class.getName());
 
@@ -101,7 +104,24 @@ public class AJN_BrambleBLEDiscoveryEngine {
 	 * Avvia l'advertising BLE trasmettendo la versione del protocollo ed il token ephemeral.
 	 */
 	public synchronized void startAdvertising(byte[] ephemeralToken) {
-		startAdvertising(ephemeralToken, null);
+		startAdvertising(ephemeralToken, (AdvertisingResult) null);
+	}
+
+	@Override
+	public synchronized void startAdvertising(byte[] ephemeralToken,
+			@Nullable AJN_UserDiscoveryEngine.AdvertisingResult result) {
+		AdvertisingResult adapterResult = (result == null) ? null : new AdvertisingResult() {
+			@Override
+			public void onStarted() {
+				result.onStarted();
+			}
+
+			@Override
+			public void onFailed(int errorCode) {
+				result.onFailed(errorCode);
+			}
+		};
+		startAdvertising(ephemeralToken, adapterResult);
 	}
 
 	public synchronized void startAdvertising(byte[] ephemeralToken,
@@ -228,5 +248,25 @@ public class AJN_BrambleBLEDiscoveryEngine {
 			}
 		}
 		LOG.info("BrambleBleDiscoveryEngine arrestato");
+	}
+
+	@Override
+	public synchronized void startDiscovery(AJN_UserDiscoveryEngine.DiscoveryCallback callback) {
+		startScanning(new DiscoveryCallback() {
+			@Override
+			public void onDiscoveredDevice(BluetoothDevice device, byte[] ephemeralToken) {
+				callback.onDiscoveredPeer(new DiscoveredPeer(device, ephemeralToken));
+			}
+
+			@Override
+			public void onDiscoveryError(int errorCode) {
+				callback.onDiscoveryError(errorCode);
+			}
+		});
+	}
+
+	@Override
+	public synchronized void stopDiscovery() {
+		stop();
 	}
 }

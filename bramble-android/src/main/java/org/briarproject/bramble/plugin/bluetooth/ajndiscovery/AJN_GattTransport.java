@@ -27,6 +27,8 @@ import java.util.logging.Logger;
 
 import javax.annotation.Nullable;
 
+import org.briarproject.bramble.plugin.ajndiscovery.AJN_TransportSession;
+
 import static android.bluetooth.BluetoothGatt.GATT_FAILURE;
 import static android.bluetooth.BluetoothGatt.GATT_SUCCESS;
 import static android.bluetooth.BluetoothGattCharacteristic.PERMISSION_WRITE;
@@ -51,7 +53,7 @@ public final class AJN_GattTransport {
 		void onConnection(Session session);
 	}
 
-	public abstract static class Session implements Closeable {
+	public abstract static class Session implements Closeable, AJN_TransportSession {
 		private final Object operationLock = new Object();
 		private final AJN_GattStream stream = new AJN_GattStream(this::sendPacket);
 		private boolean operationPending, closed;
@@ -61,14 +63,22 @@ public final class AJN_GattTransport {
 		protected abstract boolean beginSend(byte[] packet);
 		protected abstract void disconnect();
 
+		@Override
+		public String getPeerAddress() {
+			return getDevice().getAddress();
+		}
+
+		@Override
 		public InputStream getInputStream() {
 			return stream.getInputStream();
 		}
 
+		@Override
 		public OutputStream getOutputStream() {
 			return stream.getOutputStream();
 		}
 
+		@Override
 		public void finish() throws IOException {
 			stream.finish();
 		}
