@@ -7,16 +7,17 @@ import android.bluetooth.le.BluetoothLeScanner;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.IntentFilter;
+import android.location.LocationManager;
 import android.net.wifi.WifiManager;
 import android.net.wifi.p2p.WifiP2pManager;
 
 import org.briarproject.bramble.api.crypto.CryptoComponent;
 import org.briarproject.bramble.api.identity.IdentityManager;
-import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_BrambleBLEDiscoveryEngine;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_EphemeralTokenGenerator;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_KeyAgreementBridge;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager;
-import org.briarproject.bramble.plugin.wifidirect.ajndiscovery.AJN_WifiDirectDiscoveryEngine;
+import org.briarproject.bramble.plugin.ajndiscovery.DiscoveredPeer;
+import org.briarproject.bramble.plugin.ajndiscovery.AJN_UserDiscoveryEngine;
 import org.briarproject.bramble.test.BrambleMockTestCase;
 import org.briarproject.bramble.test.ImmediateExecutor;
 import org.briarproject.briar.R;
@@ -36,6 +37,9 @@ import java.util.List;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -52,10 +56,12 @@ import static org.briarproject.briar.android.viewmodel.LiveDataTestUtil.getOrAwa
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.robolectric.Shadows.shadowOf;
@@ -68,8 +74,8 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 	public final InstantTaskExecutorRule testRule = new InstantTaskExecutorRule();
 
 	private final Application app;
-	private final AJN_BrambleBLEDiscoveryEngine discoveryEngine;
-	private final AJN_WifiDirectDiscoveryEngine wifiDiscoveryEngine;
+	private final AJN_UserDiscoveryEngine bleDiscoveryEngine;
+	private final AJN_UserDiscoveryEngine wifiDiscoveryEngine;
 	private final AJN_EphemeralTokenGenerator tokenGenerator;
 	private final AJN_RoleProofManager roleProofManager;
 	private final AJN_KeyAgreementBridge keyAgreementBridge;
@@ -80,8 +86,10 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 	public AJN_DiscoverMembersViewModelTest() {
 		context.setImposteriser(ByteBuddyClassImposteriser.INSTANCE);
 		app = context.mock(Application.class);
-		discoveryEngine = context.mock(AJN_BrambleBLEDiscoveryEngine.class);
-		wifiDiscoveryEngine = context.mock(AJN_WifiDirectDiscoveryEngine.class);
+		bleDiscoveryEngine = context.mock(AJN_UserDiscoveryEngine.class,
+				"bleDiscoveryEngine");
+		wifiDiscoveryEngine = context.mock(AJN_UserDiscoveryEngine.class,
+				"wifiDiscoveryEngine");
 		tokenGenerator = context.mock(AJN_EphemeralTokenGenerator.class);
 		roleProofManager = context.mock(AJN_RoleProofManager.class);
 		keyAgreementBridge = context.mock(AJN_KeyAgreementBridge.class);
@@ -115,7 +123,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 			will(returnValue("Idle"));
 			oneOf(app).getString(R.string.ajn_discover_stopped);
 			will(returnValue("Discovery stopped"));
-			oneOf(discoveryEngine).stop();
+			oneOf(bleDiscoveryEngine).stopDiscovery();
 		}});
 
 		AJN_DiscoverMembersViewModel viewModel = createViewModel();
@@ -135,7 +143,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 			oneOf(app).checkPermission(BLUETOOTH_CONNECT,
 					android.os.Process.myPid(), android.os.Process.myUid());
 			will(returnValue(PERMISSION_DENIED));
-			oneOf(app).getString(R.string.ajn_discover_permission_denied);
+			oneOf(app).getString(R.string.ajn_discover_permission_denied_ble);
 			will(returnValue("Permission denied"));
 		}});
 
@@ -151,6 +159,28 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 	@Config(sdk = 31)
 	public void testWifiDiscoveryRequiresFineLocationOnAndroid12() throws Exception {
 		assertWifiPermissionDenied(ACCESS_FINE_LOCATION);
+	}
+
+	@Test
+	@Config(sdk = 28)
+	public void testWifiDiscoveryRequiresLocationMode() throws Exception {
+		LocationManager locationManager = mock(LocationManager.class);
+		when(locationManager.isLocationEnabled()).thenReturn(false);
+		context.checking(new Expectations() {{
+			oneOf(app).getString(R.string.ajn_discover_idle);
+			will(returnValue("Idle"));
+			oneOf(app).checkPermission(ACCESS_FINE_LOCATION,
+					android.os.Process.myPid(), android.os.Process.myUid());
+			will(returnValue(PERMISSION_GRANTED));
+			oneOf(app).getSystemService(LocationManager.class);
+			will(returnValue(locationManager));
+			oneOf(app).getString(R.string.ajn_discover_location_disabled);
+			will(returnValue("Location is off"));
+		}});
+		AJN_DiscoverMembersViewModel viewModel = createViewModel();
+		viewModel.startWifiDiscovery();
+		assertFalse(viewModel.isDiscoveryRunning());
+		assertEquals("Location is off", getOrAwaitValue(viewModel.getStatus()));
 	}
 
 	@Test
@@ -172,6 +202,76 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 				() -> AJN_DiscoverMembersViewModel.getWifiGroupAddress(loopback.getName()));
 	}
 
+	@Test
+	public void testWifiCleanupRemovesFormedGroupWithoutOutgoingRequest() {
+		WifiP2pManager manager = mock(WifiP2pManager.class);
+		WifiP2pManager.Channel channel = mock(WifiP2pManager.Channel.class);
+		WifiP2pManager.ActionListener listener =
+				mock(WifiP2pManager.ActionListener.class);
+
+		AJN_DiscoverMembersViewModel.cleanupWifiP2pConnection(
+				manager, channel, true, false, listener);
+
+		verify(manager).removeGroup(channel, listener);
+		verify(manager, never()).cancelConnect(channel, listener);
+	}
+
+	@Test
+	@Config(sdk = 27)
+	public void testWifiP2pChannelIsClosedOnSupportedAndroidVersion() throws Exception {
+		context.checking(new Expectations() {{
+			oneOf(app).getString(R.string.ajn_discover_idle);
+			will(returnValue("Idle"));
+		}});
+		WifiP2pManager.Channel channel = mock(WifiP2pManager.Channel.class);
+
+		assertTrue(createViewModel().closeWifiP2pChannel(channel));
+
+		verify(channel).close();
+	}
+
+	@Test
+	@Config(sdk = 26)
+	public void testWifiP2pChannelCloseIsSkippedOnOlderAndroidVersion() throws Exception {
+		context.checking(new Expectations() {{
+			oneOf(app).getString(R.string.ajn_discover_idle);
+			will(returnValue("Idle"));
+		}});
+		WifiP2pManager.Channel channel = mock(WifiP2pManager.Channel.class);
+
+		assertFalse(createViewModel().closeWifiP2pChannel(channel));
+	}
+
+	@Test
+	public void testIncomingWifiGroupRequiresRecognizedWifiPeer() {
+		String peerAddress = "02:00:00:00:00:01";
+		DiscoveredPeer wifiPeer = mock(DiscoveredPeer.class);
+		when(wifiPeer.getTransportType())
+				.thenReturn(DiscoveredPeer.TransportType.WIFI_DIRECT);
+		DiscoveredPeer bluetoothPeer = mock(DiscoveredPeer.class);
+		when(bluetoothPeer.getTransportType())
+				.thenReturn(DiscoveredPeer.TransportType.BLUETOOTH_GATT);
+		Map<String, DiscoveredMember> knownMembers = new HashMap<>();
+		knownMembers.put(peerAddress, new DiscoveredMember(wifiPeer, null));
+		knownMembers.put("02:00:00:00:00:02",
+				new DiscoveredMember(bluetoothPeer, null));
+
+		assertEquals(peerAddress,
+				AJN_DiscoverMembersViewModel.findKnownWifiGroupPeerAddress(
+						Collections.singletonList(peerAddress), null, knownMembers));
+		assertNull(AJN_DiscoverMembersViewModel.findKnownWifiGroupPeerAddress(
+				Collections.singletonList("02:00:00:00:00:03"), null, knownMembers));
+		assertNull(AJN_DiscoverMembersViewModel.findKnownWifiGroupPeerAddress(
+				Collections.singletonList("02:00:00:00:00:02"), null, knownMembers));
+		assertEquals(peerAddress,
+				AJN_DiscoverMembersViewModel.findKnownWifiGroupPeerAddress(
+						Collections.singletonList(peerAddress), peerAddress,
+						Collections.emptyMap()));
+		assertNull(AJN_DiscoverMembersViewModel.findKnownWifiGroupPeerAddress(
+				Collections.singletonList("02:00:00:00:00:03"), peerAddress,
+				knownMembers));
+	}
+
 	private void assertWifiPermissionDenied(String permission) throws Exception {
 		context.checking(new Expectations() {{
 			oneOf(app).getString(R.string.ajn_discover_idle);
@@ -179,7 +279,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 			oneOf(app).checkPermission(permission,
 					android.os.Process.myPid(), android.os.Process.myUid());
 			will(returnValue(PERMISSION_DENIED));
-			oneOf(app).getString(R.string.ajn_discover_permission_denied);
+			oneOf(app).getString(R.string.ajn_discover_permission_denied_wifi);
 			will(returnValue("Permission denied"));
 		}});
 		AJN_DiscoverMembersViewModel viewModel = createViewModel();
@@ -191,9 +291,11 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 	@Test
 	public void testWifiDiscoveryStopsAtSessionTimeout() throws Exception {
 		WifiManager wifi = mock(WifiManager.class);
+		LocationManager locationManager = mock(LocationManager.class);
 		WifiP2pManager manager = mock(WifiP2pManager.class);
 		WifiP2pManager.Channel channel = mock(WifiP2pManager.Channel.class);
 		when(wifi.isWifiEnabled()).thenReturn(true);
+		when(locationManager.isLocationEnabled()).thenReturn(true);
 		when(manager.initialize(app, getMainLooper(), null)).thenReturn(channel);
 		context.checking(new Expectations() {{
 			oneOf(app).getString(R.string.ajn_discover_idle);
@@ -201,13 +303,15 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 			oneOf(app).checkPermission(ACCESS_FINE_LOCATION,
 					android.os.Process.myPid(), android.os.Process.myUid());
 			will(returnValue(PERMISSION_GRANTED));
+			oneOf(app).getSystemService(LocationManager.class);
+			will(returnValue(locationManager));
 			oneOf(app).getSystemService(Context.WIFI_SERVICE);
 			will(returnValue(wifi));
 			oneOf(app).getSystemService(Context.WIFI_P2P_SERVICE);
 			will(returnValue(manager));
 			oneOf(app).getMainLooper();
 			will(returnValue(getMainLooper()));
-			oneOf(app).getString(R.string.ajn_discover_starting);
+			oneOf(app).getString(R.string.ajn_discover_starting_wifi);
 			will(returnValue("Starting"));
 			oneOf(app).registerReceiver(with(any(BroadcastReceiver.class)),
 					with(any(IntentFilter.class)));
@@ -231,6 +335,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 		shadowOf(getMainLooper()).idleFor(1, TimeUnit.MILLISECONDS);
 		assertFalse(viewModel.isDiscoveryRunning());
 		assertEquals("Session ended", getOrAwaitValue(viewModel.getStatus()));
+		verify(channel).close();
 		groupCallback.getValue().onGroupInfoAvailable(null);
 		assertEquals(0, scheduledTasks.get());
 	}
@@ -283,11 +388,11 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 		context.checking(new Expectations() {{
 			oneOf(app).getString(R.string.ajn_discover_idle);
 			will(returnValue("Idle"));
-			oneOf(app).getString(R.string.ajn_discover_starting);
+			oneOf(app).getString(R.string.ajn_discover_starting_ble);
 			will(returnValue("Starting"));
 			oneOf(app).getString(R.string.ajn_discover_session_ended);
 			will(returnValue("Session ended"));
-			oneOf(discoveryEngine).stop();
+			oneOf(bleDiscoveryEngine).stopDiscovery();
 		}});
 
 		try (MockedStatic<BluetoothAdapter> bluetooth = mockStatic(BluetoothAdapter.class)) {
@@ -313,7 +418,7 @@ public class AJN_DiscoverMembersViewModelTest extends BrambleMockTestCase {
 		return new AJN_DiscoverMembersViewModel(
 				app,
 				executor,
-				discoveryEngine,
+				bleDiscoveryEngine,
 				wifiDiscoveryEngine,
 				tokenGenerator,
 				roleProofManager,

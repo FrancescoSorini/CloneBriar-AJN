@@ -5,6 +5,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.location.LocationManager;
 import android.net.Uri;
+import android.provider.Settings;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -104,20 +105,35 @@ public class PermissionUtils {
 		return true;
 	}
 
+	/**
+	 * @return true if Location Mode is enabled for Wi-Fi Direct service discovery.
+	 */
+	public static boolean isLocationEnabledForWiFiDirect(Context ctx) {
+		if (SDK_INT >= 28) {
+			LocationManager lm = ctx.getSystemService(LocationManager.class);
+			return lm.isLocationEnabled();
+		}
+		return Settings.Secure.getInt(ctx.getContentResolver(),
+				Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF)
+				!= Settings.Secure.LOCATION_MODE_OFF;
+	}
+
 	public static void showLocationDialog(Context ctx) {
 		showLocationDialog(ctx, true);
 	}
 
 	public static void showLocationDialog(Context ctx, boolean forBluetooth) {
+		int message = forBluetooth
+				? R.string.permission_location_setting_body
+				: R.string.permission_location_setting_hotspot_body;
+		showLocationDialog(ctx, message);
+	}
+
+	public static void showLocationDialog(Context ctx, @StringRes int message) {
 		MaterialAlertDialogBuilder builder =
 				new MaterialAlertDialogBuilder(ctx, R.style.BriarDialogTheme);
 		builder.setTitle(R.string.permission_location_setting_title);
-		if (forBluetooth) {
-			builder.setMessage(R.string.permission_location_setting_body);
-		} else {
-			builder.setMessage(
-					R.string.permission_location_setting_hotspot_body);
-		}
+		builder.setMessage(message);
 		builder.setNegativeButton(R.string.cancel, null);
 		builder.setPositiveButton(R.string.permission_location_setting_button,
 				(dialog, which) -> {

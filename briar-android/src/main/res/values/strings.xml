@@ -269,11 +269,19 @@
 	<string name="ajn_discover_title">Find AJN members</string>
 	<string name="ajn_discover_intro">Experimental: make Briar visible for 5 minutes and find nearby AJN devices. Identities and roles are not community-verified, and the request is not protected against interception.</string>
 	<string name="ajn_discover_starting">Starting experimental AJN discovery…</string>
+	<string name="ajn_discover_starting_ble">Starting AJN discovery over Bluetooth LE…</string>
+	<string name="ajn_discover_starting_wifi">Starting AJN discovery over Wi-Fi Direct…</string>
 	<string name="ajn_discover_start">Start discovery</string>
 	<string name="ajn_discover_use_wifi">Use Wi-Fi Direct instead of Bluetooth</string>
+	<string name="ajn_discover_ble_mode_help">Find nearby AJN members using Bluetooth Low Energy.</string>
+	<string name="ajn_discover_wifi_mode_help">Wi-Fi Direct needs Wi-Fi and Location turned on. Close any active Wi-Fi Direct group before searching.</string>
 	<string name="ajn_discover_wifi_off">Wi-Fi Direct is unavailable or Wi-Fi is turned off</string>
 	<string name="ajn_discover_wifi_group_busy">A Wi-Fi Direct group is already active. Close it before starting discovery.</string>
 	<string name="ajn_discover_wifi_error">Wi-Fi Direct error: %1$s</string>
+	<string name="ajn_discover_permission_denied_ble">Bluetooth discovery permissions were denied</string>
+	<string name="ajn_discover_permission_denied_wifi">Wi-Fi Direct discovery permission was denied</string>
+	<string name="ajn_discover_location_disabled">Turn on Location to use Wi-Fi Direct discovery</string>
+	<string name="ajn_discover_location_settings_body">Android requires Location to be turned on to discover nearby devices with Wi-Fi Direct. Briar does not store or share your location.</string>
 	<string name="ajn_discover_stop">Stop discovery</string>
 	<string name="ajn_discover_members">Nearby members</string>
 	<string name="ajn_discover_no_members">No AJN devices found</string>
@@ -285,6 +293,8 @@
 	<string name="ajn_discover_permission_denied">Required discovery permission denied</string>
 	<string name="ajn_discover_idle">Discovery is not active</string>
 	<string name="ajn_discover_active">AJN discovery active for 5 minutes</string>
+	<string name="ajn_discover_active_ble">AJN discovery active over Bluetooth LE for 5 minutes</string>
+	<string name="ajn_discover_active_wifi">AJN discovery active over Wi-Fi Direct for 5 minutes</string>
 	<string name="ajn_discover_bluetooth_off">Bluetooth is unavailable or turned off</string>
 	<string name="ajn_discover_ble_unsupported">Bluetooth LE discovery is not supported on this device</string>
 	<string name="ajn_discover_scan_error">Bluetooth scan error: %1$d</string>
@@ -314,6 +324,7 @@
 	<string name="ajn_discover_protocol_close_error">Could not close the AJN connection</string>
 	<string name="ajn_discover_socket_error">Could not close the Bluetooth socket</string>
 	<string name="ajn_discover_connecting">Connecting (experimental)…</string>
+	<string name="ajn_discover_connecting_wifi">Connecting over Wi-Fi Direct (experimental)…</string>
 	<string name="ajn_discover_show_logs">Show Logs</string>
 	<string name="ajn_discover_copy_logs">Copy Logs</string>
 	<string name="ajn_discover_logs_title">Detailed AJN Log Register</string>

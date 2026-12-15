@@ -50,6 +50,7 @@ public class AJN_WifiDirectDiscoveryEngine implements AJN_UserDiscoveryEngine {
 	@Nullable
 	private final WifiP2pManager wifiP2pManager;
 
+	// Owned by this singleton and reused across discovery restarts.
 	@Nullable
 	private Channel channel;
 	@Nullable

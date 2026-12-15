@@ -1,6 +1,7 @@
 package org.briarproject.briar.android.contact.ajndiscover;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.ProgressDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -32,7 +33,6 @@ import javax.inject.Inject;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresPermission;
 import androidx.appcompat.widget.Toolbar;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -40,6 +40,7 @@ import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.view.Gravity.CENTER_VERTICAL;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static org.briarproject.briar.android.util.PermissionUtils.showLocationDialog;
 
 @MethodsNotNullByDefault
 @ParametersNotNullByDefault
@@ -48,6 +49,8 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private static final String REQUEST_RESULT =
 			"ajn_contact_request_result";
 	private static final String WIFI_MODE = "ajn_wifi_mode";
+	private static final String PENDING_WIFI_PERMISSION_MODE =
+			"ajn_pending_wifi_permission_mode";
 
 	@Inject
 	ViewModelProvider.Factory viewModelFactory;
@@ -55,9 +58,11 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	private AJN_DiscoverMembersViewModel viewModel;
 	private Button discoveryButton;
 	private TextView statusView;
+	private TextView modeHint;
 	private LinearLayout membersContainer;
 	private Switch wifiDirectSwitch;
 	private boolean showingRequest;
+	@Nullable private Boolean pendingWifiPermissionMode;
 	@Nullable
 	private ProgressDialog loadingDialog;
 
@@ -77,8 +82,14 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		super.onCreate(savedInstanceState);
 		setTitle(R.string.ajn_discover_title);
 		setContentView(createContent());
-		if (savedInstanceState != null && !viewModel.isDiscoveryRunning())
-			wifiDirectSwitch.setChecked(savedInstanceState.getBoolean(WIFI_MODE));
+		if (savedInstanceState != null) {
+			if (!viewModel.isDiscoveryRunning())
+				wifiDirectSwitch.setChecked(savedInstanceState.getBoolean(WIFI_MODE));
+			if (savedInstanceState.containsKey(PENDING_WIFI_PERMISSION_MODE))
+				pendingWifiPermissionMode =
+						savedInstanceState.getBoolean(PENDING_WIFI_PERMISSION_MODE);
+		}
+		updateDiscoveryControls();
 		viewModel.getStatus().observe(this, this::showStatus);
 		viewModel.getMembers().observe(this, this::showMembers);
 		viewModel.getIncomingRequest().observe(this, this::showIncomingRequest);
@@ -95,6 +106,8 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 	@Override
 	protected void onSaveInstanceState(Bundle outState) {
 		outState.putBoolean(WIFI_MODE, wifiDirectSwitch.isChecked());
+		if (pendingWifiPermissionMode != null)
+			outState.putBoolean(PENDING_WIFI_PERMISSION_MODE, pendingWifiPermissionMode);
 		super.onSaveInstanceState(outState);
 	}
 
@@ -141,8 +154,15 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		wifiDirectSwitch = new Switch(this);
 		wifiDirectSwitch.setText(R.string.ajn_discover_use_wifi);
 		wifiDirectSwitch.setChecked(viewModel.isWifiMode());
+		wifiDirectSwitch.setOnCheckedChangeListener(
+				(button, checked) -> updateModeHint(checked));
 		content.addView(wifiDirectSwitch,
 				new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
+
+		modeHint = new TextView(this);
+		modeHint.setPadding(0, 0, 0, padding);
+		updateModeHint(wifiDirectSwitch.isChecked());
+		content.addView(modeHint, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
 
 		discoveryButton = new Button(this);
 		discoveryButton.setText(R.string.ajn_discover_start);
@@ -174,14 +194,17 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		return root;
 	}
 
+	// The requested runtime permissions depend on the selected discovery transport.
+	@SuppressLint("MissingPermission")
 	private void requestPermissionsAndStart() {
-		if (wifiDirectSwitch.isChecked()) {
+		boolean wifiMode = wifiDirectSwitch.isChecked();
+		if (wifiMode) {
 			if (Build.VERSION.SDK_INT >= 33) {
-				permissionLauncher.launch(new String[] {
+				launchPermissionRequest(true, new String[] {
 						Manifest.permission.NEARBY_WIFI_DEVICES
 				});
 			} else if (Build.VERSION.SDK_INT >= 23) {
-				permissionLauncher.launch(new String[] {
+				launchPermissionRequest(true, new String[] {
 						Manifest.permission.ACCESS_FINE_LOCATION
 				});
 			} else {
@@ -190,7 +213,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 			return;
 		}
 		if (Build.VERSION.SDK_INT >= 31) {
-			permissionLauncher.launch(new String[] {
+			launchPermissionRequest(false, new String[] {
 					Manifest.permission.BLUETOOTH_SCAN,
 					Manifest.permission.BLUETOOTH_ADVERTISE,
 					Manifest.permission.BLUETOOTH_CONNECT
@@ -198,7 +221,7 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		} else if (Build.VERSION.SDK_INT >= 23 &&
 				checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
 						!= PERMISSION_GRANTED) {
-			permissionLauncher.launch(new String[] {
+			launchPermissionRequest(false, new String[] {
 					Manifest.permission.ACCESS_FINE_LOCATION
 			});
 		} else {
@@ -206,19 +229,34 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		}
 	}
 
-	@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-	private void onPermissionsResult(Map<String, Boolean> result) {
-		boolean granted = true;
-		for (Boolean value : result.values()) granted &= Boolean.TRUE.equals(value);
-		if (granted && hasAllRequiredPermissions()) {
-			if (wifiDirectSwitch.isChecked()) viewModel.startWifiDiscovery();
-			else viewModel.startDiscovery();
-		}
-		else showStatus(getString(R.string.ajn_discover_permission_denied));
+	private void launchPermissionRequest(boolean wifiMode, String[] permissions) {
+		pendingWifiPermissionMode = wifiMode;
+		updateDiscoveryControls();
+		permissionLauncher.launch(permissions);
 	}
 
-	private boolean hasAllRequiredPermissions() {
-		if (wifiDirectSwitch.isChecked()) {
+	// hasAllRequiredPermissions() validates the selected transport before dispatch.
+	@SuppressLint("MissingPermission")
+	private void onPermissionsResult(Map<String, Boolean> result) {
+		Boolean requestedWifiMode = pendingWifiPermissionMode;
+		pendingWifiPermissionMode = null;
+		updateDiscoveryControls();
+		if (requestedWifiMode == null) return;
+
+		boolean granted = true;
+		for (Boolean value : result.values()) granted &= Boolean.TRUE.equals(value);
+		if (granted && hasAllRequiredPermissions(requestedWifiMode)) {
+			if (requestedWifiMode) viewModel.startWifiDiscovery();
+			else viewModel.startDiscovery();
+		} else {
+			showStatus(getString(requestedWifiMode
+					? R.string.ajn_discover_permission_denied_wifi
+					: R.string.ajn_discover_permission_denied_ble));
+		}
+	}
+
+	private boolean hasAllRequiredPermissions(boolean wifiMode) {
+		if (wifiMode) {
 			if (Build.VERSION.SDK_INT >= 33)
 				return checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
 						== PERMISSION_GRANTED;
@@ -241,8 +279,16 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 
 	private void showStatus(String status) {
 		statusView.setText(status);
+		if (status.equals(getString(R.string.ajn_discover_location_disabled)))
+			showLocationDialog(this, R.string.ajn_discover_location_settings_body);
+		updateDiscoveryControls();
+	}
+
+	private void updateDiscoveryControls() {
 		boolean active = viewModel.isDiscoveryRunning();
-		wifiDirectSwitch.setEnabled(!active);
+		boolean permissionPending = pendingWifiPermissionMode != null;
+		wifiDirectSwitch.setEnabled(!active && !permissionPending);
+		discoveryButton.setEnabled(!permissionPending);
 		discoveryButton.setText(active ? R.string.ajn_discover_stop
 				: R.string.ajn_discover_start);
 		discoveryButton.setOnClickListener(v -> {
@@ -251,13 +297,20 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 		});
 	}
 
+	private void updateModeHint(boolean wifiMode) {
+		modeHint.setText(wifiMode ? R.string.ajn_discover_wifi_mode_help
+				: R.string.ajn_discover_ble_mode_help);
+	}
+
 	private void showLoading(@Nullable Boolean loading) {
 		if (Boolean.TRUE.equals(loading)) {
 			if (loadingDialog == null) {
 				loadingDialog = new ProgressDialog(this);
-				loadingDialog.setMessage(getString(R.string.ajn_discover_connecting));
 				loadingDialog.setCancelable(false);
 			}
+			loadingDialog.setMessage(getString(viewModel.isWifiMode()
+					? R.string.ajn_discover_connecting_wifi
+					: R.string.ajn_discover_connecting));
 			if (!loadingDialog.isShowing() && !isFinishing()) {
 				loadingDialog.show();
 			}
@@ -306,7 +359,6 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 				.show();
 	}
 
-	@RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
 	private void showMembers(@Nullable List<DiscoveredMember> members) {
 		this.membersContainer.removeAllViews();
 		if (members == null || members.isEmpty()) {
@@ -320,7 +372,10 @@ public class AJN_DiscoverMembersActivity extends BriarActivity {
 			row.setGravity(CENTER_VERTICAL);
 			row.setOrientation(LinearLayout.HORIZONTAL);
 			TextView identity = new TextView(this);
-			identity.setText(getString(R.string.ajn_discover_member) + "\n"
+			String name = member.getName();
+			if (name.isEmpty() || name.equalsIgnoreCase(member.getAddress()))
+				name = getString(R.string.ajn_discover_member);
+			identity.setText(name + "\n"
 					+ (member.getRole() == null
 					? getString(R.string.ajn_discover_role_unknown)
 					: getString(R.string.ajn_discover_role_declared,

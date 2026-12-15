@@ -1,13 +1,5 @@
 package org.briarproject.bramble.plugin.wifidirect.ajndiscovery;
 
-import android.annotation.SuppressLint;
-import android.net.wifi.p2p.WifiP2pConfig;
-import android.net.wifi.p2p.WifiP2pDevice;
-import android.net.wifi.p2p.WifiP2pInfo;
-import android.net.wifi.p2p.WifiP2pManager;
-import android.net.wifi.p2p.WifiP2pManager.ActionListener;
-import android.net.wifi.p2p.WifiP2pManager.Channel;
-
 import org.briarproject.bramble.plugin.ajndiscovery.AJN_TransportSession;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;
 import org.briarproject.nullsafety.ParametersNotNullByDefault;
@@ -29,26 +21,18 @@ import static java.util.logging.Level.WARNING;
 import static java.util.logging.Logger.getLogger;
 
 /**
- * Gestisce l'apertura delle socket TCP ed il ciclo di vita del trasporto Wi-Fi Direct.
- * FASE 3 dell'Implementation Plan per Wi-Fi Direct.
+ * Gestisce le socket TCP del trasporto Wi-Fi Direct.
  */
 @MethodsNotNullByDefault
 @ParametersNotNullByDefault
-@SuppressLint("MissingPermission")
 public final class AJN_WifiDirectTransport {
 
 	private static final Logger LOG = getLogger(AJN_WifiDirectTransport.class.getName());
 
 	public static final int DEFAULT_PORT = 57388;
-	public static final int CONNECT_TIMEOUT_MS = 30000;
 
 	public interface IncomingListener {
 		void onConnection(AJN_TransportSession session);
-	}
-
-	public interface ConnectCallback {
-		void onConnected(AJN_TransportSession session);
-		void onError(Exception error);
 	}
 
 	/**
@@ -195,52 +179,5 @@ public final class AJN_WifiDirectTransport {
 			}
 		}
 
-		/**
-		 * Avvia l'accoppiamento P2P tramite WifiP2pManager e successivamente connette il Socket TCP.
-		 */
-		public static void connectWifiP2pAndSocket(
-				WifiP2pManager manager,
-				Channel channel,
-				WifiP2pDevice device,
-				ConnectCallback callback) {
-
-			WifiP2pConfig config = new WifiP2pConfig();
-			config.deviceAddress = device.deviceAddress;
-
-			manager.connect(channel, config, new ActionListener() {
-				@Override
-				public void onSuccess() {
-					LOG.info("Connessione Wi-Fi P2P avviata verso " + device.deviceName);
-					manager.requestConnectionInfo(channel, (WifiP2pInfo info) -> {
-						if (info.groupFormed && info.groupOwnerAddress != null) {
-							String host = info.groupOwnerAddress.getHostAddress();
-							if (host == null) {
-								callback.onError(new IOException("Group Owner IP is null"));
-								return;
-							}
-							LOG.info("Gruppo P2P formato. Connessione al Group Owner: " + host);
-							Executors.newSingleThreadExecutor().submit(() -> {
-								try {
-									SocketSession session = connectSocket(host, DEFAULT_PORT,
-											device.deviceAddress, CONNECT_TIMEOUT_MS);
-									callback.onConnected(session);
-								} catch (IOException e) {
-									LOG.log(WARNING, "Impossibile aprire il Socket TCP verso " + host, e);
-									callback.onError(e);
-								}
-							});
-						} else {
-							callback.onError(new IOException("Impossibile formare il gruppo P2P"));
-						}
-					});
-				}
-
-				@Override
-				public void onFailure(int reason) {
-					LOG.warning("Errore durante la connessione Wi-Fi P2P: " + reason);
-					callback.onError(new IOException("Wi-Fi P2P connect failed, reason: " + reason));
-				}
-			});
-		}
 	}
 }

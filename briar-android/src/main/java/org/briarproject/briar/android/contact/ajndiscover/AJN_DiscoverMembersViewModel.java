@@ -29,14 +29,12 @@ import org.briarproject.bramble.api.identity.AJN_Role;
 import org.briarproject.bramble.api.identity.IdentityManager;
 import org.briarproject.bramble.api.identity.LocalAuthor;
 import org.briarproject.bramble.api.lifecycle.IoExecutor;
-import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_BrambleBLEDiscoveryEngine;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_DiscoveryProtocolHandler;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_EphemeralTokenGenerator;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_GattTransport;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_KeyAgreementBridge;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager;
 import org.briarproject.bramble.plugin.bluetooth.ajndiscovery.AJN_RoleProofManager.RoleVerificationStatus;
-import org.briarproject.bramble.plugin.wifidirect.ajndiscovery.AJN_WifiDirectDiscoveryEngine;
 import org.briarproject.bramble.plugin.wifidirect.ajndiscovery.AJN_WifiDirectTransport;
 import org.briarproject.bramble.plugin.ajndiscovery.AJN_UserDiscoveryEngine;
 import org.briarproject.briar.R;
@@ -64,6 +62,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.annotation.Nullable;
 import javax.inject.Inject;
+import javax.inject.Named;
 
 import androidx.annotation.RequiresPermission;
 import androidx.lifecycle.LiveData;
@@ -75,7 +74,9 @@ import static android.Manifest.permission.ACCESS_FINE_LOCATION;
 import static android.Manifest.permission.NEARBY_WIFI_DEVICES;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static android.os.Build.VERSION.SDK_INT;
+import static android.os.Build.VERSION_CODES.O_MR1;
 import static org.briarproject.bramble.util.AndroidUtils.registerReceiver;
+import static org.briarproject.briar.android.util.PermissionUtils.isLocationEnabledForWiFiDirect;
 
 @NotNullByDefault
 public class AJN_DiscoverMembersViewModel extends ViewModel {
@@ -87,8 +88,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 
 	private final Application app;
 	private final Executor ioExecutor;
-	private final AJN_BrambleBLEDiscoveryEngine discoveryEngine;
-	private final AJN_WifiDirectDiscoveryEngine wifiDiscoveryEngine;
+	private final AJN_UserDiscoveryEngine bleDiscoveryEngine;
+	private final AJN_UserDiscoveryEngine wifiDiscoveryEngine;
 	private final AJN_EphemeralTokenGenerator tokenGenerator;
 	private final AJN_RoleProofManager roleProofManager;
 	private final AJN_KeyAgreementBridge keyAgreementBridge;
@@ -121,12 +122,15 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	private volatile boolean running;
 	private volatile boolean wifiMode;
 	@Nullable private WifiP2pManager wifiP2pManager;
+	// Owned by one Wi-Fi discovery session; released when that session stops.
 	@Nullable private WifiP2pManager.Channel wifiChannel;
 	@Nullable private BroadcastReceiver wifiReceiver;
 	@Nullable private AJN_WifiDirectTransport.Server wifiServer;
 	@Nullable private DiscoveredMember wifiPendingMember;
 	private boolean wifiGroupHandled;
-	private boolean wifiGroupOwned;
+	private boolean wifiGroupFormedBySession;
+	private boolean wifiIsGroupOwner;
+	private boolean wifiTransportConnected;
 	private long wifiConnectAttempt;
 	private long wifiGroupGeneration;
 
@@ -136,8 +140,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	AJN_DiscoverMembersViewModel(
 			Application app,
 			@IoExecutor Executor ioExecutor,
-			AJN_BrambleBLEDiscoveryEngine discoveryEngine,
-			AJN_WifiDirectDiscoveryEngine wifiDiscoveryEngine,
+			@Named("ajn_ble_discovery") AJN_UserDiscoveryEngine bleDiscoveryEngine,
+			@Named("ajn_wifi_direct_discovery") AJN_UserDiscoveryEngine wifiDiscoveryEngine,
 			AJN_EphemeralTokenGenerator tokenGenerator,
 			AJN_RoleProofManager roleProofManager,
 			AJN_KeyAgreementBridge keyAgreementBridge,
@@ -146,7 +150,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			AJN_ScoreManager scoreManager) {
 		this.app = app;
 		this.ioExecutor = ioExecutor;
-		this.discoveryEngine = discoveryEngine;
+		this.bleDiscoveryEngine = bleDiscoveryEngine;
 		this.wifiDiscoveryEngine = wifiDiscoveryEngine;
 		this.tokenGenerator = tokenGenerator;
 		this.roleProofManager = roleProofManager;
@@ -208,7 +212,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		if (running) return;
 		wifiMode = false;
 		if (!hasConnectPermission()) {
-			status.setValue(app.getString(R.string.ajn_discover_permission_denied));
+			status.setValue(app.getString(R.string.ajn_discover_permission_denied_ble));
 			return;
 		}
 		BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
@@ -233,7 +237,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			discoveredMembers.clear();
 		}
 		members.setValue(Collections.emptyList());
-		status.setValue(app.getString(R.string.ajn_discover_starting));
+		status.setValue(app.getString(R.string.ajn_discover_starting_ble));
 
 		ioExecutor.execute(() -> {
 			try {
@@ -244,14 +248,15 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				startIncomingListener(generation);
 				synchronized (sessionLock) {
 					if (!isCurrentSession(generation)) return;
-					discoveryEngine.startAdvertising(
+					bleDiscoveryEngine.startAdvertising(
 							tokenGenerator.generateCurrentToken(tokenKey),
-							new AJN_BrambleBLEDiscoveryEngine.AdvertisingResult() {
+							new AJN_UserDiscoveryEngine.AdvertisingResult() {
 								@Override
 								public void onStarted() {
 									if (isCurrentSession(generation)) {
 										log("Advertising BLE avviato");
-										postStatus(app.getString(R.string.ajn_discover_active));
+										postStatus(app.getString(
+												R.string.ajn_discover_active_ble));
 									}
 								}
 
@@ -263,13 +268,12 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 								}
 							});
 					if (!isCurrentSession(generation)) return;
-					discoveryEngine.startScanning(
-						new AJN_BrambleBLEDiscoveryEngine.DiscoveryCallback() {
+					bleDiscoveryEngine.startDiscovery(
+						new AJN_UserDiscoveryEngine.DiscoveryCallback() {
 							@Override
-							public void onDiscoveredDevice(BluetoothDevice device,
-									byte[] ephemeralToken) {
+							public void onDiscoveredPeer(DiscoveredPeer peer) {
 								if (isCurrentSession(generation))
-									addDiscoveredDevice(device, ephemeralToken);
+									addDiscoveredPeer(peer);
 							}
 
 							@Override
@@ -304,7 +308,11 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		String permission = wifiPermissionForSdk(SDK_INT);
 		if (SDK_INT >= 23 && app.checkPermission(permission, android.os.Process.myPid(),
 				android.os.Process.myUid()) != PERMISSION_GRANTED) {
-			status.setValue(app.getString(R.string.ajn_discover_permission_denied));
+			status.setValue(app.getString(R.string.ajn_discover_permission_denied_wifi));
+			return;
+		}
+		if (!isLocationEnabledForWiFiDirect(app)) {
+			status.setValue(app.getString(R.string.ajn_discover_location_disabled));
 			return;
 		}
 
@@ -333,7 +341,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			discoveredMembers.clear();
 		}
 		members.setValue(Collections.emptyList());
-		status.setValue(app.getString(R.string.ajn_discover_starting));
+		status.setValue(app.getString(R.string.ajn_discover_starting_wifi));
 		BroadcastReceiver receiver = new BroadcastReceiver() {
 			@Override
 			public void onReceive(Context context, Intent intent) {
@@ -368,7 +376,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		} catch (SecurityException e) {
 			log("Permesso Wi-Fi Direct revocato: " + e.getMessage());
 			stopDiscoveryIfCurrent(generation,
-					app.getString(R.string.ajn_discover_permission_denied));
+					app.getString(R.string.ajn_discover_permission_denied_wifi));
 		}
 	}
 
@@ -392,7 +400,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		WifiP2pManager.Channel channel = wifiChannel;
 		if (!isCurrentSession(generation) || manager == null || channel == null) return;
 		if (!info.groupFormed) {
-			onWifiConnectionInfo(info, null, generation);
+			onWifiConnectionInfo(info, null, null, generation);
 			return;
 		}
 		synchronized (sessionLock) {
@@ -407,8 +415,10 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 						wifiConnectAttempt != expectedAttempt)) return;
 				if (expectedAttempt == null && wifiPendingMember != null) return;
 			}
-			if (group != null && (expectedAttempt == null || isKnownWifiGroup(group))) {
-				onWifiConnectionInfo(info, group.getInterface(), generation);
+			String peerAddress = group == null ? null : findKnownWifiGroupPeerAddress(
+					group, expectedAttempt);
+			if (group != null && peerAddress != null) {
+				onWifiConnectionInfo(info, group.getInterface(), peerAddress, generation);
 			} else if (attempt < 20) {
 				mainHandler.postDelayed(() -> {
 					if (isCurrentSession(generation))
@@ -422,19 +432,41 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		});
 	}
 
-	private boolean isKnownWifiGroup(WifiP2pGroup group) {
+	@Nullable
+	private String findKnownWifiGroupPeerAddress(WifiP2pGroup group,
+			@Nullable Long expectedAttempt) {
 		List<WifiP2pDevice> devices = new ArrayList<>(group.getClientList());
 		WifiP2pDevice owner = group.getOwner();
 		if (owner != null) devices.add(owner);
+		List<String> deviceAddresses = new ArrayList<>();
+		for (WifiP2pDevice device : devices) deviceAddresses.add(device.deviceAddress);
 		String expectedAddress;
 		synchronized (sessionLock) {
+			if (expectedAttempt != null && (wifiPendingMember == null ||
+					wifiConnectAttempt != expectedAttempt)) return null;
+			if (expectedAttempt == null && wifiPendingMember != null) return null;
 			expectedAddress = wifiPendingMember == null ? null : wifiPendingMember.getAddress();
 		}
-		for (WifiP2pDevice device : devices) {
-			if (expectedAddress != null && expectedAddress.equals(device.deviceAddress))
-				return true;
+		Map<String, DiscoveredMember> knownMembers;
+		synchronized (membersLock) {
+			knownMembers = new LinkedHashMap<>(discoveredMembers);
 		}
-		return false;
+		return findKnownWifiGroupPeerAddress(deviceAddresses, expectedAddress, knownMembers);
+	}
+
+	@Nullable
+	static String findKnownWifiGroupPeerAddress(List<String> deviceAddresses,
+			@Nullable String expectedAddress, Map<String, DiscoveredMember> knownMembers) {
+		for (String address : deviceAddresses) {
+			if (expectedAddress != null) {
+				if (expectedAddress.equals(address)) return address;
+			} else {
+				DiscoveredMember member = knownMembers.get(address);
+				if (member != null && member.getPeer().getTransportType() ==
+						DiscoveredPeer.TransportType.WIFI_DIRECT) return address;
+			}
+		}
+		return null;
 	}
 
 	@SuppressLint("StringFormatInvalid")
@@ -451,7 +483,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 								@Override
 								public void onStarted() {
 									if (isCurrentSession(generation))
-										postStatus(app.getString(R.string.ajn_discover_active));
+										postStatus(app.getString(
+												R.string.ajn_discover_active_wifi));
 								}
 
 								@SuppressLint("StringFormatInvalid")
@@ -492,7 +525,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	}
 
 	private void onWifiConnectionInfo(WifiP2pInfo info, @Nullable String groupInterface,
-			long generation) {
+			@Nullable String peerAddress, long generation) {
 		AJN_TransportSession disconnectedSession = null;
 		AJN_WifiDirectTransport.Server disconnectedServer = null;
 		PendingDecision disconnectedDecision = null;
@@ -504,7 +537,9 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			if (!info.groupFormed) {
 				restartScanning = wifiGroupHandled;
 				wifiGroupHandled = false;
-				wifiGroupOwned = false;
+				wifiGroupFormedBySession = false;
+				wifiIsGroupOwner = false;
+				wifiTransportConnected = false;
 				disconnectedSession = activeSession;
 				if (disconnectedSession != null) {
 					disconnectedDecision = pendingDecision;
@@ -516,9 +551,11 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				groupGeneration = ++wifiGroupGeneration;
 			} else {
 				if (wifiGroupHandled ||
+						peerAddress == null ||
 						(!info.isGroupOwner && info.groupOwnerAddress == null)) return;
 				wifiGroupHandled = true;
-				wifiGroupOwned = wifiPendingMember != null;
+				wifiGroupFormedBySession = true;
+				wifiIsGroupOwner = info.isGroupOwner;
 				groupGeneration = ++wifiGroupGeneration;
 			}
 		}
@@ -543,7 +580,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 									AJN_WifiDirectTransport.DEFAULT_PORT,
 									bindAddress,
 									session -> onWifiSocketConnected(session, generation,
-											groupGeneration));
+											groupGeneration, peerAddress));
 					synchronized (sessionLock) {
 						if (!isCurrentWifiGroup(generation, groupGeneration)) return;
 						wifiServer = server;
@@ -563,7 +600,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 								.connectSocket(info.groupOwnerAddress.getHostAddress(),
 										AJN_WifiDirectTransport.DEFAULT_PORT,
 										info.groupOwnerAddress.getHostAddress(), 1000);
-						onWifiSocketConnected(session, generation, groupGeneration);
+						onWifiSocketConnected(session, generation, groupGeneration,
+								peerAddress);
 						return;
 					} catch (IOException e) {
 						failure = e;
@@ -603,7 +641,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 	}
 
 	private void onWifiSocketConnected(AJN_TransportSession session, long generation,
-			long groupGeneration) {
+			long groupGeneration, @Nullable String peerAddress) {
 		DiscoveredMember outgoing;
 		synchronized (sessionLock) {
 			if (!isCurrentWifiGroup(generation, groupGeneration) || activeSession != null ||
@@ -615,10 +653,12 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			outgoing = wifiPendingMember;
 			wifiPendingMember = null;
 			activeSession = session;
+			wifiTransportConnected = true;
 			isLoading.postValue(true);
 		}
 		ioExecutor.execute(() -> {
-			if (outgoing == null) handleIncomingConnection(session, generation);
+			if (outgoing == null) handleIncomingConnection(session, generation,
+					peerAddress == null ? session.getPeerAddress() : peerAddress);
 			else handleOutgoingConnection(outgoing, session, generation);
 		});
 	}
@@ -696,7 +736,9 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		AJN_WifiDirectTransport.Server server;
 		WifiP2pManager manager;
 		WifiP2pManager.Channel channel;
-		boolean removeGroup;
+		boolean groupFormed;
+		boolean isGroupOwner;
+		boolean transportConnected;
 		boolean cancelConnect;
 		synchronized (sessionLock) {
 			if (!isCurrentSession(generation) || !wifiMode) return;
@@ -704,34 +746,82 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			wifiServer = null;
 			manager = wifiP2pManager;
 			channel = wifiChannel;
-			removeGroup = wifiGroupOwned;
-			wifiGroupOwned = false;
+			groupFormed = wifiGroupFormedBySession;
+			isGroupOwner = wifiIsGroupOwner;
+			transportConnected = wifiTransportConnected;
+			wifiGroupFormedBySession = false;
+			wifiIsGroupOwner = false;
+			wifiTransportConnected = false;
 			wifiGroupGeneration++;
-			cancelConnect = wifiPendingMember != null;
+			cancelConnect = wifiPendingMember != null && !groupFormed;
 		}
 		if (server != null) server.stop();
+		logWifiGroupCleanup(groupFormed, isGroupOwner, transportConnected);
 		if (manager != null && channel != null) {
 			try {
-				if (cancelConnect)
-					manager.cancelConnect(channel, wifiCleanupListener("cancel"));
-				if (removeGroup)
-					manager.removeGroup(channel, wifiCleanupListener("removeGroup"));
+				cleanupWifiP2pConnection(manager, channel, groupFormed,
+						cancelConnect, wifiCleanupListener(groupFormed
+								? (isGroupOwner ? "remove owned group" : "leave peer group")
+								: "cancel"));
 			} catch (SecurityException e) {
 				log("Pulizia Wi-Fi Direct fallita: " + e.getMessage());
 			}
 		}
 	}
 
+	static boolean cleanupWifiP2pConnection(WifiP2pManager manager,
+			WifiP2pManager.Channel channel, boolean groupFormed,
+			boolean connectionPending, WifiP2pManager.ActionListener listener) {
+		if (groupFormed) {
+			manager.removeGroup(channel, listener);
+			return true;
+		} else if (connectionPending) {
+			manager.cancelConnect(channel, listener);
+			return true;
+		}
+		return false;
+	}
+
+	private void logWifiGroupCleanup(boolean groupFormed, boolean isGroupOwner,
+			boolean transportConnected) {
+		if (!groupFormed) return;
+		log("Chiusura gruppo Wi-Fi Direct; ruolo locale: "
+				+ (isGroupOwner ? "Group Owner" : "client")
+				+ ", socket TCP: " + (transportConnected ? "attiva" : "non avviata"));
+	}
+
 	private WifiP2pManager.ActionListener wifiCleanupListener(String operation) {
+		return wifiCleanupListener(operation, null);
+	}
+
+	private WifiP2pManager.ActionListener wifiCleanupListener(String operation,
+			@Nullable WifiP2pManager.Channel channelToClose) {
 		return new WifiP2pManager.ActionListener() {
 			@Override
-			public void onSuccess() { }
+			public void onSuccess() {
+				if (channelToClose != null) closeWifiP2pChannel(channelToClose);
+			}
 
 			@Override
 			public void onFailure(int reason) {
 				log("Wi-Fi Direct " + operation + " fallito: " + reason);
+				if (channelToClose != null) closeWifiP2pChannel(channelToClose);
 			}
 		};
+	}
+
+	/**
+	 * Channel.close() was added in API 27; older supported versions expose no public close API.
+	 */
+	boolean closeWifiP2pChannel(WifiP2pManager.Channel channel) {
+		if (SDK_INT < O_MR1) return false;
+		try {
+			channel.close();
+			return true;
+		} catch (RuntimeException e) {
+			log("Chiusura canale Wi-Fi Direct fallita: " + e.getMessage());
+			return false;
+		}
 	}
 
 	public void stopDiscovery() {
@@ -748,7 +838,9 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		BroadcastReceiver receiver;
 		WifiP2pManager manager;
 		WifiP2pManager.Channel channel;
-		boolean removeGroup;
+		boolean groupFormed;
+		boolean isGroupOwner;
+		boolean transportConnected;
 		boolean cancelConnect;
 		boolean stopWifi;
 		AJN_TransportSession session;
@@ -769,10 +861,14 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			wifiP2pManager = null;
 			channel = wifiChannel;
 			wifiChannel = null;
-			removeGroup = wifiGroupOwned;
-			wifiGroupOwned = false;
+			groupFormed = wifiGroupFormedBySession;
+			isGroupOwner = wifiIsGroupOwner;
+			transportConnected = wifiTransportConnected;
+			wifiGroupFormedBySession = false;
+			wifiIsGroupOwner = false;
+			wifiTransportConnected = false;
 			wifiGroupHandled = false;
-			cancelConnect = wifiPendingMember != null;
+			cancelConnect = wifiPendingMember != null && !groupFormed;
 			wifiPendingMember = null;
 			stopWifi = wifiMode;
 			session = activeSession;
@@ -786,21 +882,26 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				} catch (SecurityException e) {
 					log("Arresto discovery Wi-Fi Direct fallito: " + e.getMessage());
 				}
-			} else discoveryEngine.stop();
+			} else bleDiscoveryEngine.stopDiscovery();
 		}
 		closeSession(session);
 		if (server != null) server.close();
 		if (directServer != null) directServer.stop();
+		logWifiGroupCleanup(groupFormed, isGroupOwner, transportConnected);
 		if (receiver != null) app.unregisterReceiver(receiver);
-		if (manager != null && channel != null) {
-			try {
-				if (cancelConnect)
-					manager.cancelConnect(channel, wifiCleanupListener("cancel"));
-				if (removeGroup)
-					manager.removeGroup(channel, wifiCleanupListener("removeGroup"));
-			} catch (SecurityException e) {
-				log("Pulizia Wi-Fi Direct fallita: " + e.getMessage());
+		if (channel != null) {
+			boolean cleanupStarted = false;
+			if (manager != null) {
+				try {
+					cleanupStarted = cleanupWifiP2pConnection(manager, channel,
+							groupFormed, cancelConnect, wifiCleanupListener(groupFormed
+									? (isGroupOwner ? "remove owned group" :
+									"leave peer group") : "cancel", channel));
+				} catch (SecurityException e) {
+					log("Pulizia Wi-Fi Direct fallita: " + e.getMessage());
+				}
 			}
+			if (!cleanupStarted) closeWifiP2pChannel(channel);
 		}
 		if (decision != null) decision.latch.countDown();
 		incomingRequest.postValue(null);
@@ -808,7 +909,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		postStatus(finalStatus);
 	}
 
-	@RequiresPermission(BLUETOOTH_CONNECT)
+	// The selected transport decides which runtime permission is required.
+	@SuppressLint("MissingPermission")
 	public void sendContactRequest(DiscoveredMember member) {
 		if (!running) {
 			status.setValue(app.getString(R.string.ajn_discover_start_before_request));
@@ -831,10 +933,6 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			decision.accepted = accepted;
 			decision.latch.countDown();
 		}
-	}
-
-	private void addDiscoveredDevice(BluetoothDevice device, byte[] token) {
-		addDiscoveredPeer(new DiscoveredPeer(device, token));
 	}
 
 	private void addDiscoveredPeer(DiscoveredPeer peer) {
@@ -873,7 +971,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				activeSession = session;
 				isLoading.postValue(true);
 			}
-			ioExecutor.execute(() -> handleIncomingConnection(session, generation));
+			ioExecutor.execute(() -> handleIncomingConnection(
+					session, generation, session.getPeerAddress()));
 		});
 		synchronized (sessionLock) {
 			if (!isCurrentSession(generation)) {
@@ -886,7 +985,8 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 		log("Servizio GATT AJN registrato");
 	}
 
-	private void handleIncomingConnection(AJN_TransportSession session, long generation) {
+	private void handleIncomingConnection(AJN_TransportSession session, long generation,
+			String peerAddress) {
 		log("Connessione AJN in ingresso");
 		AJN_DiscoveryProtocolHandler protocol = null;
 		PendingDecision decision = null;
@@ -895,7 +995,7 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 			protocol = new AJN_DiscoveryProtocolHandler(crypto, roleProofManager);
 			LocalAuthor localAuthor = identityManager.getLocalAuthor();
 			AJN_Role localRole = scoreManager.getAjnAuthor(localAuthor).getRole();
-			RequestListener listener = new RequestListener(session.getPeerAddress(), generation);
+			RequestListener listener = new RequestListener(peerAddress, generation);
 			log("[FASE 3] Esecuzione Handshake ricevente...");
 			if (!protocol.performHandshake(session.getInputStream(),
 					session.getOutputStream(), false)) {
@@ -926,11 +1026,6 @@ public class AJN_DiscoverMembersViewModel extends ViewModel {
 				return;
 			}
 			if (!isCurrentSession(generation)) return;
-			synchronized (sessionLock) {
-				if (isCurrentSession(generation) &&
-						session instanceof AJN_WifiDirectTransport.SocketSession)
-					wifiGroupOwned = true;
-			}
 			log("[FASE 5] Risposta utente: " + (decision.accepted ? "ACCETTATA" : "RIFIUTATA"));
 			protocol.sendContactResponse(session.getOutputStream(), decision.accepted);
 			synchronized (sessionLock) {
