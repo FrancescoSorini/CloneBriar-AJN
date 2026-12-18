@@ -1963,6 +1963,30 @@ abstract class JdbcDatabase implements Database<Connection> {
 	}
 
 	@Override
+	public int countGroupsWithMessageMetadata(Connection txn, ClientId c,
+			int majorVersion, String key, byte[] value) throws DbException {
+		String sql = "SELECT COUNT(DISTINCT m.groupId) FROM messageMetadata m"
+				+ " JOIN groups g ON m.groupId = g.groupId"
+				+ " WHERE g.clientId = ? AND g.majorVersion = ?"
+				+ " AND m.state = ? AND m.metaKey = ? AND m.value = ?";
+		try (PreparedStatement ps = txn.prepareStatement(sql)) {
+			ps.setString(1, c.getString());
+			ps.setInt(2, majorVersion);
+			ps.setInt(3, DELIVERED.getValue());
+			ps.setString(4, key);
+			ps.setBytes(5, value);
+			try (ResultSet rs = ps.executeQuery()) {
+				if (!rs.next()) throw new DbStateException();
+				int count = rs.getInt(1);
+				if (rs.next()) throw new DbStateException();
+				return count;
+			}
+		} catch (SQLException e) {
+			throw new DbException(e);
+		}
+	}
+
+	@Override
 	public int getMessageLength(Connection txn, MessageId m)
 			throws DbException {
 		PreparedStatement ps = null;

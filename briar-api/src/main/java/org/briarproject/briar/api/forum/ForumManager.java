@@ -92,6 +92,12 @@ public interface ForumManager {
 	Collection<Forum> getForums(Transaction txn) throws DbException;
 
 	/**
+	 * Counts subscribed forums containing at least one delivered post by the
+	 * given author.
+	 */
+	int countForumsWithPostsBy(LocalAuthor author) throws DbException;
+
+	/**
 	 * Returns the text of the forum post with the given ID.
 	 */
 	String getPostText(MessageId m) throws DbException;

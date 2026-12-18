@@ -424,6 +424,13 @@ interface Database<T> {
 			throws DbException;
 
 	/**
+	 * Counts groups of the given client and major version containing at least
+	 * one delivered message with the given metadata entry.
+	 */
+	int countGroupsWithMessageMetadata(T txn, ClientId c, int majorVersion,
+			String key, byte[] value) throws DbException;
+
+	/**
 	 * Returns the length of the given message in bytes, including the
 	 * message header.
 	 */

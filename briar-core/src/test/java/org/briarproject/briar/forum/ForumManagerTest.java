@@ -134,6 +134,31 @@ public class ForumManagerTest
 	}
 
 	@Test
+	public void testCountForumsWithPostsByAuthor() throws Exception {
+		Forum secondForum = forumManager0.addForum("Second forum");
+		long time = c0.getClock().currentTimeMillis();
+		assertEquals(0, forumManager0.countForumsWithPostsBy(author0));
+
+		ForumPost first = createForumPost(groupId0, null, "one", time);
+		ForumPost second = createForumPost(groupId0, null, "two", time + 1);
+		forumManager0.addLocalPost(first);
+		forumManager0.addLocalPost(second);
+		assertEquals(1, forumManager0.countForumsWithPostsBy(author0));
+		assertEquals(0, forumManager0.countForumsWithPostsBy(author1));
+
+		sync0To1(2, true);
+		assertEquals(1, forumManager1.countForumsWithPostsBy(author0));
+		assertEquals(0, forumManager1.countForumsWithPostsBy(author1));
+
+		ForumPost third = createForumPost(secondForum.getId(), null, "three",
+				time + 2);
+		forumManager0.addLocalPost(third);
+		assertEquals(2, forumManager0.countForumsWithPostsBy(author0));
+		forumManager0.removeForum(forum0);
+		assertEquals(1, forumManager0.countForumsWithPostsBy(author0));
+	}
+
+	@Test
 	public void testForumPostDelivery() throws Exception {
 		// add one forum post
 		long time = c0.getClock().currentTimeMillis();

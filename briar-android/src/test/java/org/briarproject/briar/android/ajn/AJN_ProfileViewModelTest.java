@@ -21,8 +21,6 @@ import org.junit.Test;
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
 
-import java.util.Collections;
-
 import static org.briarproject.bramble.test.TestUtils.getLocalAuthor;
 import static org.briarproject.briar.android.viewmodel.LiveDataTestUtil.getOrAwaitValue;
 import static org.junit.Assert.assertEquals;
@@ -62,13 +60,13 @@ public class AJN_ProfileViewModelTest extends BrambleMockTestCase {
 			will(returnValue(localAuthor));
 			oneOf(userIdentityManager).getUserIdentity(localAuthor);
 			will(returnValue(expected));
-			oneOf(forumManager).getForums();
-			will(returnValue(Collections.emptyList()));
+			oneOf(forumManager).countForumsWithPostsBy(localAuthor);
+			will(returnValue(2));
 		}});
 
 		AJN_ProfileViewModel viewModel = createViewModel();
 		assertSame(expected, getOrAwaitValue(viewModel.getUserIdentity()));
-		assertEquals(0, (int) getOrAwaitValue(
+		assertEquals(2, (int) getOrAwaitValue(
 				viewModel.getContributorForumCount()));
 	}
 

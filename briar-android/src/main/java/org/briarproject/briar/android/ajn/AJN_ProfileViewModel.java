@@ -9,9 +9,7 @@ import org.briarproject.bramble.api.identity.IdentityManager;
 import org.briarproject.bramble.api.identity.LocalAuthor;
 import org.briarproject.bramble.api.lifecycle.LifecycleManager;
 import org.briarproject.bramble.api.system.AndroidExecutor;
-import org.briarproject.briar.api.forum.Forum;
 import org.briarproject.briar.api.forum.ForumManager;
-import org.briarproject.briar.api.forum.ForumPostHeader;
 import org.briarproject.briar.api.identity.AJN_AppUserIdentity;
 import org.briarproject.briar.api.identity.AJN_UserIdentityManager;
 import org.briarproject.briar.android.viewmodel.DbViewModel;
@@ -74,7 +72,8 @@ public class AJN_ProfileViewModel extends DbViewModel {
 
 				AJN_AppUserIdentity userIdentity =
 						userIdentityManager.getUserIdentity(localAuthor);
-				int contributedForums = countContributorForums(localAuthor);
+				int contributedForums =
+						forumManager.countForumsWithPostsBy(localAuthor);
 
 				userIdentityLiveData.postValue(userIdentity);
 				contributorForumCount.postValue(contributedForums);
@@ -84,18 +83,4 @@ public class AJN_ProfileViewModel extends DbViewModel {
 		});
 	}
 
-	private int countContributorForums(LocalAuthor localAuthor)
-			throws DbException {
-		int count = 0;
-		for (Forum forum : forumManager.getForums()) {
-			for (ForumPostHeader header :
-					forumManager.getPostHeaders(forum.getId())) {
-				if (header.getAuthor().getId().equals(localAuthor.getId())) {
-					count++;
-					break;
-				}
-			}
-		}
-		return count;
-	}
 }

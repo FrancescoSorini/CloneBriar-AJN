@@ -633,6 +633,13 @@ class DatabaseComponentImpl<T> implements DatabaseComponent {
 	}
 
 	@Override
+	public int countGroupsWithMessageMetadata(Transaction transaction, ClientId c,
+			int majorVersion, String key, byte[] value) throws DbException {
+		return db.countGroupsWithMessageMetadata(unbox(transaction), c,
+				majorVersion, key, value);
+	}
+
+	@Override
 	public Collection<MessageId> getMessagesToAck(Transaction transaction,
 			ContactId c) throws DbException {
 		T txn = unbox(transaction);

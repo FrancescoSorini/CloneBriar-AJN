@@ -356,6 +356,14 @@ public interface DatabaseComponent extends TransactionManager {
 			Metadata query) throws DbException;
 
 	/**
+	 * Counts groups belonging to the given client and major version that have
+	 * at least one delivered message with the given metadata entry.
+	 * Read-only.
+	 */
+	int countGroupsWithMessageMetadata(Transaction txn, ClientId c,
+			int majorVersion, String key, byte[] value) throws DbException;
+
+	/**
 	 * Returns the IDs of all messages received from the given contact that
 	 * need to be acknowledged.
 	 * <p/>

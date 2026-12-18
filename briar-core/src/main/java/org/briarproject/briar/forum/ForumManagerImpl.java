@@ -5,9 +5,11 @@ import org.briarproject.bramble.api.client.BdfIncomingMessageHook;
 import org.briarproject.bramble.api.client.ClientHelper;
 import org.briarproject.bramble.api.data.BdfDictionary;
 import org.briarproject.bramble.api.data.BdfList;
+import org.briarproject.bramble.api.data.MetadataEncoder;
 import org.briarproject.bramble.api.data.MetadataParser;
 import org.briarproject.bramble.api.db.DatabaseComponent;
 import org.briarproject.bramble.api.db.DbException;
+import org.briarproject.bramble.api.db.Metadata;
 import org.briarproject.bramble.api.db.Transaction;
 import org.briarproject.bramble.api.identity.Author;
 import org.briarproject.bramble.api.identity.AuthorId;
@@ -57,6 +59,7 @@ import static org.briarproject.briar.client.MessageTrackerConstants.MSG_KEY_READ
 class ForumManagerImpl extends BdfIncomingMessageHook implements ForumManager {
 
 	private final AuthorManager authorManager;
+	private final MetadataEncoder metadataEncoder;
 	private final ForumFactory forumFactory;
 	private final ForumPostFactory forumPostFactory;
 	private final MessageTracker messageTracker;
@@ -64,11 +67,13 @@ class ForumManagerImpl extends BdfIncomingMessageHook implements ForumManager {
 
 	@Inject
 	ForumManagerImpl(DatabaseComponent db, ClientHelper clientHelper,
-			MetadataParser metadataParser, AuthorManager authorManager,
+			MetadataParser metadataParser, MetadataEncoder metadataEncoder,
+			AuthorManager authorManager,
 			ForumFactory forumFactory, ForumPostFactory forumPostFactory,
 			MessageTracker messageTracker) {
 		super(db, clientHelper, metadataParser);
 		this.authorManager = authorManager;
+		this.metadataEncoder = metadataEncoder;
 		this.forumFactory = forumFactory;
 		this.forumPostFactory = forumPostFactory;
 		this.messageTracker = messageTracker;
@@ -183,6 +188,20 @@ class ForumManagerImpl extends BdfIncomingMessageHook implements ForumManager {
 			List<Forum> forums = new ArrayList<>();
 			for (Group g : groups) forums.add(parseForum(g));
 			return forums;
+		} catch (FormatException e) {
+			throw new DbException(e);
+		}
+	}
+
+	@Override
+	public int countForumsWithPostsBy(LocalAuthor author) throws DbException {
+		try {
+			BdfDictionary query = new BdfDictionary();
+			query.put(KEY_AUTHOR, clientHelper.toList(author));
+			Metadata metadata = metadataEncoder.encode(query);
+			return db.transactionWithResult(true, txn ->
+					db.countGroupsWithMessageMetadata(txn, CLIENT_ID,
+							MAJOR_VERSION, KEY_AUTHOR, metadata.get(KEY_AUTHOR)));
 		} catch (FormatException e) {
 			throw new DbException(e);
 		}

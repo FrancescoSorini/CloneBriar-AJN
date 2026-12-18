@@ -1507,6 +1507,49 @@ public abstract class JdbcDatabaseTest extends BrambleTestCase {
 	}
 
 	@Test
+	public void testCountGroupsWithMessageMetadata() throws Exception {
+		Group secondGroup = getGroup(clientId, majorVersion);
+		Group otherVersion = getGroup(clientId, majorVersion + 1);
+		Group otherClient = getGroup(getClientId(), majorVersion);
+		Message secondMessage = getMessage(groupId);
+		Message pending = getMessage(secondGroup.getId());
+		Message differentVersion = getMessage(otherVersion.getId());
+		Message differentClient = getMessage(otherClient.getId());
+		byte[] value = new byte[] {1, 2, 3};
+		Metadata metadata = new Metadata();
+		metadata.put("author", value);
+
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		db.addGroup(txn, group);
+		db.addGroup(txn, secondGroup);
+		db.addGroup(txn, otherVersion);
+		db.addGroup(txn, otherClient);
+		for (Message m : asList(message, secondMessage, differentVersion,
+				differentClient)) {
+			db.addMessage(txn, m, DELIVERED, true, false, null);
+			db.mergeMessageMetadata(txn, m.getId(), metadata);
+		}
+		db.addMessage(txn, pending, PENDING, true, false, null);
+		db.mergeMessageMetadata(txn, pending.getId(), metadata);
+
+		assertEquals(1, db.countGroupsWithMessageMetadata(txn, clientId,
+				majorVersion, "author", value));
+		assertEquals(0, db.countGroupsWithMessageMetadata(txn, clientId,
+				majorVersion, "author", new byte[] {4}));
+		assertEquals(0, db.countGroupsWithMessageMetadata(txn, clientId,
+				majorVersion, "other", value));
+		db.setMessageState(txn, pending.getId(), DELIVERED);
+		assertEquals(2, db.countGroupsWithMessageMetadata(txn, clientId,
+				majorVersion, "author", value));
+		db.removeGroup(txn, groupId);
+		assertEquals(1, db.countGroupsWithMessageMetadata(txn, clientId,
+				majorVersion, "author", value));
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
 	public void testMetadataQueries() throws Exception {
 		Message message1 = getMessage(groupId);
 		MessageId messageId1 = message1.getId();
