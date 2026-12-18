@@ -891,22 +891,17 @@ interface Database<T> {
 	 */
 	void updateTransportKeys(T txn, TransportKeySet ks) throws DbException;
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
+	String getChannelProfile(T txn, AuthorId authorId) throws DbException;
 
-	/**
-	 * Returns the score for the given author ID.
-	 */
-	int getScore(T txn, AuthorId authorId) throws DbException;
+	boolean isVerifiedInPerson(T txn, AuthorId authorId) throws DbException;
 
-	/**
-	 * Returns true if the given author ID is a genesis node.
-	 */
-	boolean isGenesis(T txn, AuthorId authorId) throws DbException;
+	@Nullable
+	byte[] getCommunityPublicKey(T txn, AuthorId authorId) throws DbException;
 
-	/**
-	 * Updates the score for the given author ID.
-	 */
-	void updateScore(T txn, AuthorId authorId, int newScore) throws DbException;
+	void createUserProfileIdentity(T txn, AuthorId authorId,
+			String channelProfile) throws DbException;
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
+	void updateUserIdentityAttributes(T txn, AuthorId authorId,
+			boolean verifiedInPerson, @Nullable byte[] communityPublicKey)
+			throws DbException;
 }

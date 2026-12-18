@@ -815,23 +815,36 @@ public interface DatabaseComponent extends TransactionManager {
 	 */
 	void updateTransportKeys(Transaction txn, Collection<TransportKeySet> keys)
 			throws DbException;
-	/** MODIFICHE PROGETTO DI TESI AJN*/
-
 	/**
-	 * Returns the score for the given author ID.
+	 * Returns the stored channel profile, defaulting to EMERGENCY_A when no
+	 * profile has been stored for the author.
 	 */
-	int getScore(Transaction txn, AuthorId authorId) throws DbException;
-
-	/**
-	 * Returns true if the given author ID is a genesis node.
-	 */
-	boolean isGenesis(Transaction txn, AuthorId authorId) throws DbException;
-
-	/**
-	 * Updates the score for the given author ID.
-	 */
-	void updateScore(Transaction txn, AuthorId authorId, int newScore)
+	String getChannelProfile(Transaction txn, AuthorId authorId)
 			throws DbException;
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
+	/**
+	 * Returns whether the author has been verified in person.
+	 */
+	boolean isVerifiedInPerson(Transaction txn, AuthorId authorId)
+			throws DbException;
+
+	/**
+	 * Returns the community public key, or null if none is stored.
+	 */
+	@Nullable
+	byte[] getCommunityPublicKey(Transaction txn, AuthorId authorId)
+			throws DbException;
+
+	/**
+	 * Creates the author's profile. An existing profile cannot be changed.
+	 */
+	void createUserProfileIdentity(Transaction txn, AuthorId authorId,
+			String channelProfile) throws DbException;
+
+	/**
+	 * Updates profile-specific attributes without changing the channel profile.
+	 */
+	void updateUserIdentityAttributes(Transaction txn, AuthorId authorId,
+			boolean verifiedInPerson, @Nullable byte[] communityPublicKey)
+			throws DbException;
 }

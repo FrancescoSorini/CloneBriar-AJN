@@ -43,7 +43,10 @@ import java.io.File;
 import java.sql.Connection;
 import java.sql.Driver;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
@@ -63,6 +66,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.briarproject.bramble.api.db.DatabaseComponent.NO_CLEANUP_DEADLINE;
 import static org.briarproject.bramble.api.db.DatabaseComponent.TIMER_NOT_STARTED;
 import static org.briarproject.bramble.api.db.Metadata.REMOVE;
+import static org.briarproject.bramble.db.DatabaseConstants.DB_SETTINGS_NAMESPACE;
+import static org.briarproject.bramble.db.DatabaseConstants.SCHEMA_VERSION_KEY;
 import static org.briarproject.bramble.api.identity.AuthorConstants.MAX_AUTHOR_NAME_LENGTH;
 import static org.briarproject.bramble.api.record.Record.RECORD_HEADER_BYTES;
 import static org.briarproject.bramble.api.sync.Group.Visibility.INVISIBLE;
@@ -185,6 +190,128 @@ public abstract class JdbcDatabaseTest extends BrambleTestCase {
 		assertFalse(db.containsContact(txn, contactId));
 		assertFalse(db.containsGroup(txn, groupId));
 		assertFalse(db.containsMessage(txn, messageId));
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
+	public void testUserProfileIdentityPersistence() throws Exception {
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		byte[] communityKey = {1, 2, 3};
+
+		assertEquals("EMERGENCY_A",
+				db.getChannelProfile(txn, author.getId()));
+		assertFalse(db.isVerifiedInPerson(txn, author.getId()));
+		assertNull(db.getCommunityPublicKey(txn, author.getId()));
+
+		db.createUserProfileIdentity(txn, author.getId(), "CENSORSHIP_B");
+		db.updateUserIdentityAttributes(txn, author.getId(), false,
+				communityKey);
+		db.commitTransaction(txn);
+		db.close();
+
+		db = open(true);
+		txn = db.startTransaction();
+		assertEquals("CENSORSHIP_B",
+				db.getChannelProfile(txn, author.getId()));
+		assertFalse(db.isVerifiedInPerson(txn, author.getId()));
+		assertArrayEquals(communityKey,
+				db.getCommunityPublicKey(txn, author.getId()));
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
+	public void testChannelProfileCannotBeChanged() throws Exception {
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		db.createUserProfileIdentity(txn, author.getId(), "EMERGENCY_A");
+		try {
+			db.createUserProfileIdentity(txn, author.getId(), "CENSORSHIP_B");
+			fail("Existing channel profile was changed");
+		} catch (DbException expected) {
+			assertEquals("EMERGENCY_A",
+					db.getChannelProfile(txn, author.getId()));
+		}
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
+	public void testMigration50To51() throws Exception {
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		Statement statement = txn.createStatement();
+		statement.execute("DROP TABLE user_profile_identity");
+		statement.execute("CREATE TABLE ajn_scores"
+				+ " (authorId BINARY(32) NOT NULL,"
+				+ " score INT NOT NULL,"
+				+ " isGenesis BOOLEAN NOT NULL,"
+				+ " PRIMARY KEY (authorId))");
+		statement.close();
+
+		PreparedStatement ps = txn.prepareStatement(
+				"INSERT INTO ajn_scores (authorId, score, isGenesis)"
+						+ " VALUES (?, 42, FALSE)");
+		ps.setBytes(1, author.getId().getBytes());
+		ps.executeUpdate();
+		ps.close();
+
+		Settings settings = db.getSettings(txn, DB_SETTINGS_NAMESPACE);
+		settings.putInt(SCHEMA_VERSION_KEY, 50);
+		db.mergeSettings(txn, settings, DB_SETTINGS_NAMESPACE);
+		db.commitTransaction(txn);
+		db.close();
+
+		db = open(true);
+		txn = db.startTransaction();
+		PreparedStatement query = txn.prepareStatement(
+				"SELECT channel_profile FROM user_profile_identity"
+						+ " WHERE authorId = ?");
+		query.setBytes(1, author.getId().getBytes());
+		ResultSet resultSet = query.executeQuery();
+		assertTrue(resultSet.next());
+		assertEquals("EMERGENCY_A", resultSet.getString(1));
+		resultSet.close();
+		query.close();
+
+		assertEquals("EMERGENCY_A",
+				db.getChannelProfile(txn, author.getId()));
+		assertFalse(db.isVerifiedInPerson(txn, author.getId()));
+		assertNull(db.getCommunityPublicKey(txn, author.getId()));
+		boolean legacyScoreTableExists;
+		try (Statement legacyTableQuery = txn.createStatement()) {
+			try (ResultSet legacyTable = legacyTableQuery.executeQuery(
+					"SELECT * FROM ajn_scores")) {
+				legacyScoreTableExists = true;
+			} catch (SQLException e) {
+				legacyScoreTableExists = false;
+			}
+		}
+		assertFalse(legacyScoreTableExists);
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
+	public void testMigration50To51WithoutLegacyScores() throws Exception {
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		Statement statement = txn.createStatement();
+		statement.execute("DROP TABLE user_profile_identity");
+		statement.close();
+
+		Settings settings = db.getSettings(txn, DB_SETTINGS_NAMESPACE);
+		settings.putInt(SCHEMA_VERSION_KEY, 50);
+		db.mergeSettings(txn, settings, DB_SETTINGS_NAMESPACE);
+		db.commitTransaction(txn);
+		db.close();
+
+		db = open(true);
+		txn = db.startTransaction();
+		assertEquals("EMERGENCY_A",
+				db.getChannelProfile(txn, author.getId()));
 		db.commitTransaction(txn);
 		db.close();
 	}

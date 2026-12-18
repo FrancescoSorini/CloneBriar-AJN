@@ -1327,30 +1327,47 @@ class DatabaseComponentImpl<T> implements DatabaseComponent {
 		}
 	}
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
 	@Override
-	public int getScore(Transaction transaction, AuthorId authorId)
+	public String getChannelProfile(Transaction transaction,
+			AuthorId authorId)
 			throws DbException {
 		T txn = unbox(transaction);
-		return db.getScore(txn, authorId);
+		return db.getChannelProfile(txn, authorId);
 	}
 
 	@Override
-	public boolean isGenesis(Transaction transaction, AuthorId authorId)
+	public boolean isVerifiedInPerson(Transaction transaction,
+			AuthorId authorId)
 			throws DbException {
 		T txn = unbox(transaction);
-		return db.isGenesis(txn, authorId);
+		return db.isVerifiedInPerson(txn, authorId);
 	}
 
 	@Override
-	public void updateScore(Transaction transaction, AuthorId authorId,
-			int newScore) throws DbException {
+	@Nullable
+	public byte[] getCommunityPublicKey(Transaction transaction,
+			AuthorId authorId) throws DbException {
+		T txn = unbox(transaction);
+		return db.getCommunityPublicKey(txn, authorId);
+	}
+
+	@Override
+	public void createUserProfileIdentity(Transaction transaction,
+			AuthorId authorId, String channelProfile) throws DbException {
 		if (transaction.isReadOnly()) throw new IllegalArgumentException();
 		T txn = unbox(transaction);
-		db.updateScore(txn, authorId, newScore);
+		db.createUserProfileIdentity(txn, authorId, channelProfile);
 	}
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
+	@Override
+	public void updateUserIdentityAttributes(Transaction transaction,
+			AuthorId authorId, boolean verifiedInPerson,
+			@Nullable byte[] communityPublicKey) throws DbException {
+		if (transaction.isReadOnly()) throw new IllegalArgumentException();
+		T txn = unbox(transaction);
+		db.updateUserIdentityAttributes(txn, authorId, verifiedInPerson,
+				communityPublicKey);
+	}
 
 	private class CommitActionVisitor implements Visitor {
 

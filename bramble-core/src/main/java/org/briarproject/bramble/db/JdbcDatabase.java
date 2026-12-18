@@ -101,7 +101,7 @@ import static org.briarproject.bramble.util.LogUtils.now;
 abstract class JdbcDatabase implements Database<Connection> {
 
 	// Package access for testing
-	static final int CODE_SCHEMA_VERSION = 50;
+	static final int CODE_SCHEMA_VERSION = 51;
 
 	/**
 	 * The maximum number of idle connections to keep open.
@@ -149,11 +149,12 @@ abstract class JdbcDatabase implements Database<Connection> {
 					+ " REFERENCES localAuthors (authorId)"
 					+ " ON DELETE CASCADE)";
 
-	private static final String CREATE_SCORES =
-			"CREATE TABLE ajn_scores"
+	private static final String CREATE_USER_PROFILE_IDENTITIES =
+			"CREATE TABLE user_profile_identity"
 					+ " (authorId _HASH NOT NULL,"
-					+ " score INT NOT NULL DEFAULT 0,"
-					+ " isGenesis BOOLEAN NOT NULL DEFAULT FALSE,"
+					+ " channel_profile _STRING NOT NULL,"
+					+ " is_verified_in_person BOOLEAN NOT NULL,"
+					+ " community_public_key _BINARY,"
 					+ " PRIMARY KEY (authorId))";
 
 	private static final String CREATE_GROUPS =
@@ -506,7 +507,8 @@ abstract class JdbcDatabase implements Database<Connection> {
 				new Migration46_47(dbTypes),
 				new Migration47_48(),
 				new Migration48_49(),
-				new Migration49_50()
+				new Migration49_50(),
+				new Migration50_51(dbTypes)
 		);
 	}
 
@@ -540,7 +542,8 @@ abstract class JdbcDatabase implements Database<Connection> {
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_SETTINGS));
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_LOCAL_AUTHORS));
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_CONTACTS));
-			s.executeUpdate(dbTypes.replaceTypes(CREATE_SCORES));
+			s.executeUpdate(dbTypes.replaceTypes(
+					CREATE_USER_PROFILE_IDENTITIES));
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_GROUPS));
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_GROUP_METADATA));
 			s.executeUpdate(dbTypes.replaceTypes(CREATE_GROUP_VISIBILITIES));
@@ -3839,80 +3842,123 @@ abstract class JdbcDatabase implements Database<Connection> {
 			throw new DbException(e);
 		}
 	}
-	/** MODIFICHE PROGETTO DI TESI AJN*/
-
 	@Override
-	public int getScore(Connection txn, AuthorId authorId) throws DbException {
-		PreparedStatement ps = null;
-		ResultSet rs = null;
-		try {
-			String sql = "SELECT score FROM ajn_scores WHERE authorId = ?";
-			ps = txn.prepareStatement(sql);
-			ps.setBytes(1, authorId.getBytes());
-			rs = ps.executeQuery();
-			if (rs.next()) {
-				int score = rs.getInt(1);
-				rs.close();
-				ps.close();
-				return score;
-			}
-			rs.close();
-			ps.close();
-			sql = "INSERT INTO ajn_scores (authorId, score, isGenesis) VALUES (?, 0, FALSE)";
-			ps = txn.prepareStatement(sql);
-			ps.setBytes(1, authorId.getBytes());
-			ps.executeUpdate();
-			ps.close();
-			return 0;
-		} catch (SQLException e) {
-			tryToClose(rs, LOG, WARNING);
-			tryToClose(ps, LOG, WARNING);
-			throw new DbException(e);
-		}
-	}
-
-	@Override
-	public boolean isGenesis(Connection txn, AuthorId authorId) throws DbException {
-		PreparedStatement ps = null;
-		ResultSet rs = null;
-		try {
-			String sql = "SELECT isGenesis FROM ajn_scores WHERE authorId = ?";
-			ps = txn.prepareStatement(sql);
-			ps.setBytes(1, authorId.getBytes());
-			rs = ps.executeQuery();
-			if (rs.next()) {
-				boolean isGenesis = rs.getBoolean(1);
-				rs.close();
-				ps.close();
-				return isGenesis;
-			}
-			rs.close();
-			ps.close();
-			return false;
-		} catch (SQLException e) {
-			tryToClose(rs, LOG, WARNING);
-			tryToClose(ps, LOG, WARNING);
-			throw new DbException(e);
-		}
-	}
-
-	@Override
-	public void updateScore(Connection txn, AuthorId authorId, int newScore)
+	public String getChannelProfile(Connection txn, AuthorId authorId)
 			throws DbException {
 		PreparedStatement ps = null;
+		ResultSet rs = null;
 		try {
-			getScore(txn, authorId);
-			String sql = "UPDATE ajn_scores SET score = ? WHERE authorId = ?";
-			ps = txn.prepareStatement(sql);
-			ps.setInt(1, newScore);
-			ps.setBytes(2, authorId.getBytes());
-			ps.executeUpdate();
+			ps = txn.prepareStatement("SELECT channel_profile"
+					+ " FROM user_profile_identity WHERE authorId = ?");
+			ps.setBytes(1, authorId.getBytes());
+			rs = ps.executeQuery();
+			String profile = rs.next() ? rs.getString(1) : "EMERGENCY_A";
+			rs.close();
+			ps.close();
+			return profile;
+		} catch (SQLException e) {
+			tryToClose(rs, LOG, WARNING);
+			tryToClose(ps, LOG, WARNING);
+			throw new DbException(e);
+		}
+	}
+
+	@Override
+	public boolean isVerifiedInPerson(Connection txn, AuthorId authorId)
+			throws DbException {
+		PreparedStatement ps = null;
+		ResultSet rs = null;
+		try {
+			ps = txn.prepareStatement("SELECT is_verified_in_person"
+					+ " FROM user_profile_identity WHERE authorId = ?");
+			ps.setBytes(1, authorId.getBytes());
+			rs = ps.executeQuery();
+			boolean verified = rs.next() && rs.getBoolean(1);
+			rs.close();
+			ps.close();
+			return verified;
+		} catch (SQLException e) {
+			tryToClose(rs, LOG, WARNING);
+			tryToClose(ps, LOG, WARNING);
+			throw new DbException(e);
+		}
+	}
+
+	@Override
+	@Nullable
+	public byte[] getCommunityPublicKey(Connection txn, AuthorId authorId)
+			throws DbException {
+		PreparedStatement ps = null;
+		ResultSet rs = null;
+		try {
+			ps = txn.prepareStatement("SELECT community_public_key"
+					+ " FROM user_profile_identity WHERE authorId = ?");
+			ps.setBytes(1, authorId.getBytes());
+			rs = ps.executeQuery();
+			byte[] key = rs.next() ? rs.getBytes(1) : null;
+			rs.close();
+			ps.close();
+			return key;
+		} catch (SQLException e) {
+			tryToClose(rs, LOG, WARNING);
+			tryToClose(ps, LOG, WARNING);
+			throw new DbException(e);
+		}
+	}
+
+	@Override
+	public void createUserProfileIdentity(Connection txn, AuthorId authorId,
+			String channelProfile) throws DbException {
+		PreparedStatement ps = null;
+		ResultSet rs = null;
+		try {
+			ps = txn.prepareStatement("SELECT channel_profile"
+					+ " FROM user_profile_identity WHERE authorId = ?");
+			ps.setBytes(1, authorId.getBytes());
+			rs = ps.executeQuery();
+			boolean profileExists = rs.next();
+			boolean sameProfile = profileExists &&
+					channelProfile.equals(rs.getString(1));
+			rs.close();
+			rs = null;
+			ps.close();
+			ps = null;
+			if (profileExists) {
+				if (!sameProfile) throw new DbStateException();
+				return;
+			}
+			ps = txn.prepareStatement("INSERT INTO user_profile_identity"
+					+ " (authorId, channel_profile, is_verified_in_person,"
+					+ " community_public_key) VALUES (?, ?, FALSE, NULL)");
+			ps.setBytes(1, authorId.getBytes());
+			ps.setString(2, channelProfile);
+			if (ps.executeUpdate() != 1) throw new DbStateException();
+			ps.close();
+		} catch (SQLException e) {
+			tryToClose(rs, LOG, WARNING);
+			tryToClose(ps, LOG, WARNING);
+			throw new DbException(e);
+		}
+	}
+
+	@Override
+	public void updateUserIdentityAttributes(Connection txn,
+			AuthorId authorId, boolean verifiedInPerson,
+			@Nullable byte[] communityPublicKey) throws DbException {
+		PreparedStatement ps = null;
+		try {
+			ps = txn.prepareStatement("UPDATE user_profile_identity"
+					+ " SET is_verified_in_person = ?,"
+					+ " community_public_key = ? WHERE authorId = ?");
+			ps.setBoolean(1, verifiedInPerson);
+			if (communityPublicKey == null) ps.setNull(2, BINARY);
+			else ps.setBytes(2, communityPublicKey);
+			ps.setBytes(3, authorId.getBytes());
+			if (ps.executeUpdate() != 1) throw new DbStateException();
 			ps.close();
 		} catch (SQLException e) {
 			tryToClose(ps, LOG, WARNING);
 			throw new DbException(e);
 		}
 	}
-
-	/** MODIFICHE PROGETTO DI TESI AJN*/
 }

@@ -8,10 +8,12 @@ import org.briarproject.bramble.api.identity.IdentityManager;
 import org.briarproject.bramble.api.identity.LocalAuthor;
 import org.briarproject.bramble.api.lifecycle.LifecycleManager;
 import org.briarproject.bramble.api.system.AndroidExecutor;
+import org.briarproject.briar.api.forum.ForumManager;
 import org.briarproject.bramble.test.BrambleMockTestCase;
 import org.briarproject.bramble.test.ImmediateExecutor;
-import org.briarproject.briar.api.identity.AJN_Author;
-import org.briarproject.briar.api.identity.AJN_ScoreManager;
+import org.briarproject.briar.api.identity.AJN_AppUserIdentity;
+import org.briarproject.briar.api.identity.AJN_ChannelProfile;
+import org.briarproject.briar.api.identity.AJN_UserIdentityManager;
 import org.jmock.Expectations;
 import org.jmock.imposters.ByteBuddyClassImposteriser;
 import org.junit.Rule;
@@ -19,8 +21,11 @@ import org.junit.Test;
 
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
 
+import java.util.Collections;
+
 import static org.briarproject.bramble.test.TestUtils.getLocalAuthor;
 import static org.briarproject.briar.android.viewmodel.LiveDataTestUtil.getOrAwaitValue;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
@@ -37,8 +42,9 @@ public class AJN_ProfileViewModelTest extends BrambleMockTestCase {
 			context.mock(AndroidExecutor.class);
 	private final IdentityManager identityManager =
 			context.mock(IdentityManager.class);
-	private final AJN_ScoreManager scoreManager =
-			context.mock(AJN_ScoreManager.class);
+	private final AJN_UserIdentityManager userIdentityManager =
+			context.mock(AJN_UserIdentityManager.class);
+	private final ForumManager forumManager = context.mock(ForumManager.class);
 
 	public AJN_ProfileViewModelTest() {
 		context.setImposteriser(ByteBuddyClassImposteriser.INSTANCE);
@@ -48,17 +54,22 @@ public class AJN_ProfileViewModelTest extends BrambleMockTestCase {
 	@Test
 	public void testLoadsLocalProfileOnConstruction() throws Exception {
 		LocalAuthor localAuthor = getLocalAuthor();
-		AJN_Author expected = new AJN_Author(localAuthor, 58, false);
+		AJN_AppUserIdentity expected = new AJN_AppUserIdentity(localAuthor,
+				AJN_ChannelProfile.EMERGENCY_A, false, null);
 		context.checking(new Expectations() {{
 			oneOf(lifecycleManager).waitForDatabase();
 			oneOf(identityManager).getLocalAuthor();
 			will(returnValue(localAuthor));
-			oneOf(scoreManager).getAjnAuthor(localAuthor);
+			oneOf(userIdentityManager).getUserIdentity(localAuthor);
 			will(returnValue(expected));
+			oneOf(forumManager).getForums();
+			will(returnValue(Collections.emptyList()));
 		}});
 
 		AJN_ProfileViewModel viewModel = createViewModel();
-		assertSame(expected, getOrAwaitValue(viewModel.getAjnAuthor()));
+		assertSame(expected, getOrAwaitValue(viewModel.getUserIdentity()));
+		assertEquals(0, (int) getOrAwaitValue(
+				viewModel.getContributorForumCount()));
 	}
 
 	@Test
@@ -69,19 +80,19 @@ public class AJN_ProfileViewModelTest extends BrambleMockTestCase {
 			oneOf(lifecycleManager).waitForDatabase();
 			oneOf(identityManager).getLocalAuthor();
 			will(returnValue(localAuthor));
-			oneOf(scoreManager).getAjnAuthor(localAuthor);
+			oneOf(userIdentityManager).getUserIdentity(localAuthor);
 			will(throwException(exception));
 			allowing(androidExecutor).runOnUiThread(with(any(Runnable.class)));
 		}});
 
 		AJN_ProfileViewModel viewModel = createViewModel();
 		// The failed read is reported through handleException; no profile is posted.
-		assertNull(viewModel.getAjnAuthor().getValue());
+		assertNull(viewModel.getUserIdentity().getValue());
 	}
 
 	private AJN_ProfileViewModel createViewModel() {
 		return new AJN_ProfileViewModel(app, new ImmediateExecutor(),
 				lifecycleManager, db, androidExecutor, identityManager,
-				scoreManager);
+				userIdentityManager, forumManager);
 	}
 }

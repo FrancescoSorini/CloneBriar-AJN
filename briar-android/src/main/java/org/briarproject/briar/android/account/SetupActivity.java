@@ -22,6 +22,7 @@ import static android.content.Intent.FLAG_ACTIVITY_NEW_TASK;
 import static android.content.Intent.FLAG_ACTIVITY_TASK_ON_HOME;
 import static org.briarproject.briar.android.BriarApplication.ENTRY_ACTIVITY;
 import static org.briarproject.briar.android.account.SetupViewModel.State.AUTHOR_NAME;
+import static org.briarproject.briar.android.account.SetupViewModel.State.CHANNEL_PROFILE;
 import static org.briarproject.briar.android.account.SetupViewModel.State.CREATED;
 import static org.briarproject.briar.android.account.SetupViewModel.State.DOZE;
 import static org.briarproject.briar.android.account.SetupViewModel.State.FAILED;
@@ -62,13 +63,26 @@ public class SetupActivity extends BaseActivity
 		} else if (state == SET_PASSWORD) {
 			setInputStateAlwaysVisible(this);
 			showPasswordFragment();
+		} else if (state == CHANNEL_PROFILE) {
+			setInputStateHidden(this);
+			showNextFragment(AJN_ChannelProfileSelectionFragment.newInstance());
 		} else if (state == DOZE) {
 			setInputStateHidden(this);
 			showDozeFragment();
-		} else if (state == CREATED || state == FAILED) {
-			// TODO: Show an error if failed
+		} else if (state == CREATED) {
 			showApp();
+		} else if (state == FAILED) {
+			setInputStateAlwaysVisible(this);
+			showSetupError();
 		}
+	}
+
+	private void showSetupError() {
+		new android.app.AlertDialog.Builder(this)
+				.setTitle(R.string.setup_failed_title)
+				.setMessage(R.string.setup_failed_message)
+				.setPositiveButton(android.R.string.ok, null)
+				.show();
 	}
 
 	private void showPasswordFragment() {

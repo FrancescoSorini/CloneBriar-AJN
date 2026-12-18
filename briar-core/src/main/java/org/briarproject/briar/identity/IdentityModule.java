@@ -1,7 +1,8 @@
 package org.briarproject.briar.identity;
 
-import org.briarproject.briar.api.identity.AJN_ScoreManager;
 import org.briarproject.briar.api.identity.AuthorManager;
+import org.briarproject.briar.api.identity.AJN_UserIdentityManager;
+import org.briarproject.bramble.api.lifecycle.LifecycleManager;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -16,10 +17,8 @@ public class IdentityModule {
 		@Inject
 		AuthorManager authorManager;
 
-		/** MODIFICHE PROGETTO DI TESI AJN*/
 		@Inject
-		AJN_ScoreManager scoreManager;
-		/** MODIFICHE PROGETTO DI TESI AJN*/
+		AJN_UserIdentityManager userIdentityManager;
 	}
 
 	@Provides
@@ -28,11 +27,12 @@ public class IdentityModule {
 		return authorManager;
 	}
 
-	/** MODIFICHE PROGETTO DI TESI AJN*/
 	@Provides
 	@Singleton
-	AJN_ScoreManager provideAjnScoreManager(AJN_ScoreManagerImpl scoreManager) {
-		return scoreManager;
+	AJN_UserIdentityManager provideUserIdentityManager(
+			LifecycleManager lifecycleManager,
+			AJN_UserIdentityManagerImpl userIdentityManager) {
+		lifecycleManager.registerOpenDatabaseHook(userIdentityManager);
+		return userIdentityManager;
 	}
-	/** MODIFICHE PROGETTO DI TESI AJN*/
 }

@@ -5,6 +5,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.location.LocationManager;
 import android.net.Uri;
+import android.provider.Settings;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -102,6 +103,24 @@ public class PermissionUtils {
 			return lm.isLocationEnabled();
 		}
 		return true;
+	}
+
+	/**
+	 * @return true if location is enabled for Wi-Fi Direct purposes.
+	 */
+	public static boolean isLocationEnabledForWiFiDirect(Context ctx) {
+		if (SDK_INT < 28) {
+			try {
+				int mode = Settings.Secure.getInt(ctx.getContentResolver(),
+						Settings.Secure.LOCATION_MODE);
+				return mode != Settings.Secure.LOCATION_MODE_OFF;
+			} catch (Settings.SettingNotFoundException e) {
+				return false;
+			}
+		} else {
+			LocationManager lm = ctx.getSystemService(LocationManager.class);
+			return lm != null && lm.isLocationEnabled();
+		}
 	}
 
 	public static void showLocationDialog(Context ctx) {

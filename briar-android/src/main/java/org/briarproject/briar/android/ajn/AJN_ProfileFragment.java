@@ -4,12 +4,11 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import org.briarproject.briar.R;
-import org.briarproject.briar.api.identity.AJN_Author;
-import org.briarproject.briar.api.identity.AJN_Role;
+import org.briarproject.briar.api.identity.AJN_AppUserIdentity;
+import org.briarproject.briar.api.identity.AJN_ChannelProfile;
 import org.briarproject.briar.android.activity.ActivityComponent;
 import org.briarproject.briar.android.fragment.BaseFragment;
 import org.briarproject.nullsafety.MethodsNotNullByDefault;
@@ -21,6 +20,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
+import static org.briarproject.bramble.util.StringUtils.toHexString;
+
 @MethodsNotNullByDefault
 @ParametersNotNullByDefault
 public class AJN_ProfileFragment extends BaseFragment {
@@ -31,13 +32,10 @@ public class AJN_ProfileFragment extends BaseFragment {
 	private AJN_ProfileViewModel viewModel;
 
 	private TextView textAuthorName;
-	private TextView textRoleBadge;
-	private TextView textScore;
-	private ProgressBar progressScore;
-	private TextView textVote;
-	private TextView textEvaluate;
-	private TextView textSensitive;
-	private TextView textRateLimit;
+	private TextView textChannelProfile;
+	private TextView textVerificationStatus;
+	private TextView textCommunityKey;
+	private TextView textActivitySummary;
 
 	public static AJN_ProfileFragment newInstance() {
 		return new AJN_ProfileFragment();
@@ -60,13 +58,11 @@ public class AJN_ProfileFragment extends BaseFragment {
 		View view = inflater.inflate(R.layout.fragment_ajn_profile, container, false);
 
 		textAuthorName = view.findViewById(R.id.textAuthorName);
-		textRoleBadge = view.findViewById(R.id.textRoleBadge);
-		textScore = view.findViewById(R.id.textScore);
-		progressScore = view.findViewById(R.id.progressScore);
-		textVote = view.findViewById(R.id.textVotePermission);
-		textEvaluate = view.findViewById(R.id.textEvaluateUsers);
-		textSensitive = view.findViewById(R.id.textSensitiveInfoPermission);
-		textRateLimit = view.findViewById(R.id.textRateLimit);
+		textChannelProfile = view.findViewById(R.id.textChannelProfile);
+		textVerificationStatus =
+				view.findViewById(R.id.textVerificationStatus);
+		textCommunityKey = view.findViewById(R.id.textCommunityKey);
+		textActivitySummary = view.findViewById(R.id.textActivitySummary);
 
 		return view;
 	}
@@ -79,34 +75,31 @@ public class AJN_ProfileFragment extends BaseFragment {
 		viewModel = new ViewModelProvider(this, viewModelFactory).get(AJN_ProfileViewModel.class);
 
 		// Osserva i dati caricati dal Database e aggiorna la grafica
-		viewModel.getAjnAuthor().observe(getViewLifecycleOwner(), this::updateUi);
+		viewModel.getUserIdentity().observe(getViewLifecycleOwner(),
+				this::updateIdentityUi);
+		viewModel.getContributorForumCount().observe(getViewLifecycleOwner(),
+				count -> textActivitySummary.setText(
+						getString(R.string.profile_contributor_forums, count)));
 	}
 
-	private void updateUi(AJN_Author author) {
-		// Nome Utente
-		textAuthorName.setText(author.getName());
-
-		// Ruolo e Badge
-		AJN_Role role = author.getRole();
-		textRoleBadge.setText("RUOLO: " + role.name());
-
-		// Score e ProgressBar
-		textScore.setText("Punteggio Score: " + author.getScore() + " / " + AJN_Role.TRUSTED_THRESHOLD);
-		progressScore.setMax(AJN_Role.TRUSTED_THRESHOLD);
-		progressScore.setProgress(author.getScore());
-
-		// Permessi
-		textVote.setText(author.canVoteInfo() ?
-				"• Votazione Post: Abilitato" : "• Votazione Post: Disabilitato (SANDBOX)");
-
-		textEvaluate.setText(author.canEvaluateUser() ?
-				"• Valutazione Utenti: Abilitato" : "• Valutazione Utenti: Disabilitato (SANDBOX)");
-
-		textSensitive.setText(author.canAccessSensitiveInfo() ?
-				"• Info Sensibili: Abilitato" : "• Info Sensibili: Bloccato");
-
-		textRateLimit.setText(author.hasRateLimit() ?
-				"• Rate Limit Post: Attivo (SANDBOX)" : "• Rate Limit Post: Nessuna Limitazione");
+	private void updateIdentityUi(AJN_AppUserIdentity identity) {
+		textAuthorName.setText(identity.getName());
+		if (identity.getChannelProfile() == AJN_ChannelProfile.EMERGENCY_A) {
+			textChannelProfile.setText(R.string.profile_emergency_a);
+			textVerificationStatus.setVisibility(View.VISIBLE);
+			textVerificationStatus.setText(identity.isVerifiedInPerson() ?
+					R.string.profile_verified_in_person :
+					R.string.profile_opportunistic_node);
+			textCommunityKey.setVisibility(View.GONE);
+		} else {
+			textChannelProfile.setText(R.string.profile_censorship_b);
+			textVerificationStatus.setVisibility(View.GONE);
+			textCommunityKey.setVisibility(View.VISIBLE);
+			byte[] key = identity.getCommunityPublicKey();
+			textCommunityKey.setText(key == null ?
+					getString(R.string.profile_community_key_missing) :
+					getString(R.string.profile_community_key, toHexString(key)));
+		}
 	}
 
 	@Override
