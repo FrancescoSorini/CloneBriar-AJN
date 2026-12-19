@@ -6,6 +6,8 @@ import org.briarproject.bramble.api.contact.PendingContact;
 import org.briarproject.bramble.api.crypto.PrivateKey;
 import org.briarproject.bramble.api.crypto.PublicKey;
 import org.briarproject.bramble.api.crypto.SecretKey;
+import org.briarproject.bramble.api.db.AJN_TopicForumRecord;
+import org.briarproject.bramble.api.db.AJN_TopicRecord;
 import org.briarproject.bramble.api.db.DatabaseConfig;
 import org.briarproject.bramble.api.db.DbException;
 import org.briarproject.bramble.api.db.MessageDeletedException;
@@ -185,6 +187,44 @@ public abstract class JdbcDatabaseTest extends BrambleTestCase {
 		assertFalse(db.containsContact(txn, contactId));
 		assertFalse(db.containsGroup(txn, groupId));
 		assertFalse(db.containsMessage(txn, messageId));
+		db.commitTransaction(txn);
+		db.close();
+	}
+
+	@Test
+	public void testTopicCanHaveMultipleForumsAndForumSubscriptions()
+			throws Exception {
+		Database<Connection> db = open(false);
+		Connection txn = db.startTransaction();
+		Group secondForum = getGroup(clientId, majorVersion);
+		byte[] topicId = getRandomId();
+		AJN_TopicRecord topic = new AJN_TopicRecord(topicId,
+				new GroupId(getRandomId()), "Topic", "Description",
+				author.getId(), 1234L, 0);
+
+		db.addGroup(txn, group);
+		db.addGroup(txn, secondForum);
+		db.addAjnTopic(txn, topic);
+		db.addAjnTopicForum(txn,
+				new AJN_TopicForumRecord(topicId, groupId));
+		db.addAjnTopicForum(txn,
+				new AJN_TopicForumRecord(topicId, secondForum.getId()));
+		db.setAjnTopicSubscription(txn, groupId, 2);
+		db.setAjnTopicSubscription(txn, secondForum.getId(), 1);
+
+		assertEquals(2, db.getAjnTopicForumIds(txn, topicId).size());
+		AJN_TopicRecord loadedTopic =
+				db.getAjnTopicByForumId(txn, secondForum.getId());
+		assertNotNull(loadedTopic);
+		assertArrayEquals(topicId, loadedTopic.getTopicId());
+		assertEquals(2, db.getAjnTopicSubscription(txn, groupId));
+		assertEquals(1, db.getAjnTopicSubscription(txn, secondForum.getId()));
+
+		db.removeGroup(txn, secondForum.getId());
+		assertEquals(1, db.getAjnTopicForumIds(txn, topicId).size());
+		assertEquals(0,
+				db.getAjnTopicSubscription(txn, secondForum.getId()));
+
 		db.commitTransaction(txn);
 		db.close();
 	}

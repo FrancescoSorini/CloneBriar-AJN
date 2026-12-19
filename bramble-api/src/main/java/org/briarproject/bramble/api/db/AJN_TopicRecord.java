@@ -17,24 +17,19 @@ public class AJN_TopicRecord {
 	public final GroupId communityId;
 	public final String name;
 	public final String description;
-	public final AuthorId authorId;
+	public final AuthorId creatorId;
 	public final long createdAt;
 	public final int status;
-	public final int accessRules;
-	public final GroupId forumGroupId;
 
 	public AJN_TopicRecord(byte[] topicId, GroupId communityId, String name,
-			String description, AuthorId authorId, long createdAt, int status,
-			int accessRules, GroupId forumGroupId) {
+			String description, AuthorId creatorId, long createdAt, int status) {
 		this.topicId = topicId.clone();
 		this.communityId = communityId;
 		this.name = name;
 		this.description = description;
-		this.authorId = authorId;
+		this.creatorId = creatorId;
 		this.createdAt = createdAt;
 		this.status = status;
-		this.accessRules = accessRules;
-		this.forumGroupId = forumGroupId;
 	}
 
 	public byte[] getTopicId() {

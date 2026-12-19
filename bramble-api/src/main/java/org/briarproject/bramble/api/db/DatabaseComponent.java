@@ -839,6 +839,12 @@ public interface DatabaseComponent extends TransactionManager {
 	void addAjnTopic(Transaction txn, AJN_TopicRecord record) throws DbException;
 
 	/**
+	 * Associates a Briar forum with an AJN topic.
+	 */
+	void addAjnTopicForum(Transaction txn, AJN_TopicForumRecord record)
+			throws DbException;
+
+	/**
 	 * Returns the raw record of the AJN Topic for the given topic ID, or null if not found.
 	 */
 	@Nullable
@@ -859,21 +865,28 @@ public interface DatabaseComponent extends TransactionManager {
 			throws DbException;
 
 	/**
+	 * Returns the forum IDs associated with the given AJN topic.
+	 */
+	Collection<GroupId> getAjnTopicForumIds(Transaction txn, byte[] topicId)
+			throws DbException;
+
+	/**
 	 * Updates the status of the given AJN Topic.
 	 */
 	void updateAjnTopicStatus(Transaction txn, byte[] topicId, int status)
 			throws DbException;
 
 	/**
-	 * Sets the subscription state of the local user for the given AJN Topic.
+	 * Sets the subscription state of the local user for the given forum.
 	 */
-	void setAjnTopicSubscription(Transaction txn, byte[] topicId, int state)
+	void setAjnTopicSubscription(Transaction txn, GroupId forumGroupId,
+			int state)
 			throws DbException;
 
 	/**
-	 * Returns the subscription state code of the local user for the given AJN Topic.
+	 * Returns the subscription state code of the local user for the given forum.
 	 */
-	int getAjnTopicSubscription(Transaction txn, byte[] topicId)
+	int getAjnTopicSubscription(Transaction txn, GroupId forumGroupId)
 			throws DbException;
 
 	/** MODIFICHE PROGETTO DI TESI AJN*/

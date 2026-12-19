@@ -7,9 +7,7 @@ import org.briarproject.nullsafety.NotNullByDefault;
 import javax.annotation.concurrent.Immutable;
 
 /**
- * Rappresenta l'entità di dominio logica di un Topic AJN.
- * È disaccoppiata dall'API interna del Forum di Briar ma mantiene un riferimento
- * al Gruppo Forum sottostante (forumGroupId).
+ * Rappresenta un Topic AJN indipendente dai Forum Briar associati.
  */
 @Immutable
 @NotNullByDefault
@@ -19,25 +17,20 @@ public class AJN_Topic {
 	private final GroupId communityId;
 	private final String name;
 	private final String description;
-	private final AuthorId authorId;
+	private final AuthorId creatorId;
 	private final long createdAt;
 	private final AJN_TopicStatus status;
-	private final AJN_AccessRules accessRules;
-	private final GroupId forumGroupId;
 
 	public AJN_Topic(AJN_TopicId topicId, GroupId communityId, String name,
-			String description, AuthorId authorId, long createdAt,
-			AJN_TopicStatus status, AJN_AccessRules accessRules,
-			GroupId forumGroupId) {
+			String description, AuthorId creatorId, long createdAt,
+			AJN_TopicStatus status) {
 		this.topicId = topicId;
 		this.communityId = communityId;
 		this.name = name;
 		this.description = description;
-		this.authorId = authorId;
+		this.creatorId = creatorId;
 		this.createdAt = createdAt;
 		this.status = status;
-		this.accessRules = accessRules;
-		this.forumGroupId = forumGroupId;
 	}
 
 	public AJN_TopicId getTopicId() {
@@ -56,8 +49,8 @@ public class AJN_Topic {
 		return description;
 	}
 
-	public AuthorId getAuthorId() {
-		return authorId;
+	public AuthorId getCreatorId() {
+		return creatorId;
 	}
 
 	public long getCreatedAt() {
@@ -66,14 +59,6 @@ public class AJN_Topic {
 
 	public AJN_TopicStatus getStatus() {
 		return status;
-	}
-
-	public AJN_AccessRules getAccessRules() {
-		return accessRules;
-	}
-
-	public GroupId getForumGroupId() {
-		return forumGroupId;
 	}
 
 	/** Ritorna true se il Topic è archiviato ed è in sola lettura */

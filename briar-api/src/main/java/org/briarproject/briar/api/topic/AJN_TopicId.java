@@ -12,11 +12,6 @@ import javax.annotation.concurrent.ThreadSafe;
 @NotNullByDefault
 public class AJN_TopicId extends UniqueId {
 
-	/**
-	 * Label per il calcolo dell'hash dell'identificatore del Topic.
-	 */
-	public static final String LABEL = "org.briarproject.briar/AJN_TOPIC_ID";
-
 	public AJN_TopicId(byte[] id) {
 		super(id);
 	}

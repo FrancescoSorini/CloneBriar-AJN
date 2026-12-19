@@ -7,6 +7,7 @@ import org.briarproject.bramble.api.contact.PendingContactId;
 import org.briarproject.bramble.api.crypto.PrivateKey;
 import org.briarproject.bramble.api.crypto.PublicKey;
 import org.briarproject.bramble.api.crypto.SecretKey;
+import org.briarproject.bramble.api.db.AJN_TopicForumRecord;
 import org.briarproject.bramble.api.db.AJN_TopicRecord;
 import org.briarproject.bramble.api.db.DataTooNewException;
 import org.briarproject.bramble.api.db.DataTooOldException;
@@ -914,6 +915,9 @@ interface Database<T> {
 	 */
 	void addAjnTopic(T txn, AJN_TopicRecord record) throws DbException;
 
+	void addAjnTopicForum(T txn, AJN_TopicForumRecord record)
+			throws DbException;
+
 	/**
 	 * Returns the raw record of the AJN Topic for the given topic ID, or null if not found.
 	 */
@@ -932,6 +936,9 @@ interface Database<T> {
 	 */
 	Collection<AJN_TopicRecord> getAjnTopics(T txn) throws DbException;
 
+	Collection<GroupId> getAjnTopicForumIds(T txn, byte[] topicId)
+			throws DbException;
+
 	/**
 	 * Updates the status of the given AJN Topic.
 	 */
@@ -939,15 +946,16 @@ interface Database<T> {
 			throws DbException;
 
 	/**
-	 * Sets the subscription state of the local user for the given AJN Topic.
+	 * Sets the subscription state of the local user for the given forum.
 	 */
-	void setAjnTopicSubscription(T txn, byte[] topicId, int state)
+	void setAjnTopicSubscription(T txn, GroupId forumGroupId, int state)
 			throws DbException;
 
 	/**
-	 * Returns the subscription state code of the local user for the given AJN Topic.
+	 * Returns the subscription state code of the local user for the given forum.
 	 */
-	int getAjnTopicSubscription(T txn, byte[] topicId) throws DbException;
+	int getAjnTopicSubscription(T txn, GroupId forumGroupId)
+			throws DbException;
 
 	/** MODIFICHE PROGETTO DI TESI AJN*/
 }

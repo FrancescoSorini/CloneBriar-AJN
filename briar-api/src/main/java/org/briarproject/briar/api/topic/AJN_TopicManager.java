@@ -5,6 +5,7 @@ import org.briarproject.bramble.api.db.Transaction;
 import org.briarproject.bramble.api.sync.ClientId;
 import org.briarproject.bramble.api.sync.GroupId;
 import org.briarproject.bramble.api.sync.MessageId;
+import org.briarproject.briar.api.forum.Forum;
 import org.briarproject.briar.api.forum.ForumPostHeader;
 import org.briarproject.nullsafety.NotNullByDefault;
 
@@ -21,16 +22,28 @@ public interface AJN_TopicManager {
 	ClientId CLIENT_ID = new ClientId("org.briarproject.briar.topic");
 
 	/**
-	 * Crea un nuovo Topic AJN (e il Forum Briar associato in background).
+	 * Crea un Topic AJN senza creare un Forum Briar.
 	 */
-	AJN_Topic createTopic(GroupId communityId, String name, String description,
-			AJN_AccessRules accessRules) throws DbException;
+	AJN_Topic createTopic(GroupId communityId, String name, String description)
+			throws DbException;
 
 	/**
-	 * Crea un nuovo Topic AJN all'interno di una transazione DB esistente.
+	 * Crea un Topic AJN all'interno di una transazione DB esistente.
 	 */
 	AJN_Topic createTopic(Transaction txn, GroupId communityId, String name,
-			String description, AJN_AccessRules accessRules) throws DbException;
+			String description) throws DbException;
+
+	/**
+	 * Creates and subscribes to a Briar forum associated with the given topic.
+	 */
+	Forum createForumForTopic(AJN_TopicId topicId, String forumName)
+			throws DbException;
+
+	/**
+	 * Creates and subscribes to a Briar forum within the given transaction.
+	 */
+	Forum createForumForTopic(Transaction txn, AJN_TopicId topicId,
+			String forumName) throws DbException;
 
 	/**
 	 * Ritorna il Topic associato all'ID specificato.
@@ -68,27 +81,38 @@ public interface AJN_TopicManager {
 	Collection<AJN_Topic> getTopics(Transaction txn) throws DbException;
 
 	/**
-	 * Ritorna lo stato di iscrizione dell'utente locale per il Topic specificato.
+	 * Returns the Briar forums associated with the given topic.
 	 */
-	AJN_SubscriptionState getSubscriptionState(AJN_TopicId topicId)
+	Collection<GroupId> getForumIds(AJN_TopicId topicId) throws DbException;
+
+	/**
+	 * Returns the Briar forums associated with the given topic in a transaction.
+	 */
+	Collection<GroupId> getForumIds(Transaction txn, AJN_TopicId topicId)
 			throws DbException;
 
 	/**
-	 * Ritorna lo stato di iscrizione dell'utente locale all'interno di una transazione.
+	 * Ritorna lo stato di iscrizione dell'utente locale per il Forum specificato.
+	 */
+	AJN_SubscriptionState getSubscriptionState(GroupId forumGroupId)
+			throws DbException;
+
+	/**
+	 * Ritorna lo stato di iscrizione dell'utente locale al Forum nella transazione.
 	 */
 	AJN_SubscriptionState getSubscriptionState(Transaction txn,
-			AJN_TopicId topicId) throws DbException;
+			GroupId forumGroupId) throws DbException;
 
 	/**
-	 * Aggiorna lo stato di iscrizione dell'utente locale per il Topic specificato.
+	 * Aggiorna lo stato di iscrizione dell'utente locale per il Forum specificato.
 	 */
-	void setSubscriptionState(AJN_TopicId topicId, AJN_SubscriptionState state)
+	void setSubscriptionState(GroupId forumGroupId, AJN_SubscriptionState state)
 			throws DbException;
 
 	/**
-	 * Aggiorna lo stato di iscrizione dell'utente locale all'interno di una transazione.
+	 * Aggiorna lo stato di iscrizione dell'utente locale al Forum nella transazione.
 	 */
-	void setSubscriptionState(Transaction txn, AJN_TopicId topicId,
+	void setSubscriptionState(Transaction txn, GroupId forumGroupId,
 			AJN_SubscriptionState state) throws DbException;
 
 	/**
@@ -102,14 +126,14 @@ public interface AJN_TopicManager {
 	void archiveTopic(Transaction txn, AJN_TopicId topicId) throws DbException;
 
 	/**
-	 * Pubblica un nuovo post all'interno del Topic specificato se attivo.
+	 * Pubblica un post nel Forum specificato se il Topic associato è attivo.
 	 */
-	ForumPostHeader addTopicPost(AJN_TopicId topicId, String text,
+	ForumPostHeader addTopicPost(GroupId forumGroupId, String text,
 			@Nullable MessageId parentId) throws DbException;
 
 	/**
-	 * Pubblica un nuovo post all'interno del Topic specificato all'interno di una transazione.
+	 * Pubblica un post nel Forum specificato all'interno di una transazione.
 	 */
-	ForumPostHeader addTopicPost(Transaction txn, AJN_TopicId topicId, String text,
-			@Nullable MessageId parentId) throws DbException;
+	ForumPostHeader addTopicPost(Transaction txn, GroupId forumGroupId,
+			String text, @Nullable MessageId parentId) throws DbException;
 }
